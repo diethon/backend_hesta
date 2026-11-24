@@ -59,6 +59,8 @@ public class MqttMessageReceiver {
     private org.springframework.context.ApplicationEventPublisher applicationEventPublisher;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.hesta.backend.realtime.publisher.RealtimeEventPublisher realtimeEventPublisher;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.hesta.backend.service.FingerprintService fingerprintService;
 
     /**
      * Receive all MQTT messages from mqttInputChannel.
@@ -188,6 +190,16 @@ public class MqttMessageReceiver {
             }
 
             // =====================================================
+            // 8b. DEVICE EVENTS (fingerprint enroll / unlock of door nodes)
+            // =====================================================
+
+            else if (topic.contains("/devices/") && topic.endsWith("/event")) {
+
+                handleDeviceEvent(topic, payload);
+
+            }
+
+            // =====================================================
             // 8. FALL DETECTION / EMERGENCY SOS
             // =====================================================
 
@@ -224,6 +236,47 @@ public class MqttMessageReceiver {
         }
     }
 
+
+    // =============================================================
+    // DEVICE EVENTS: hesta/nodes/{node}/devices/{deviceId}/event
+    // =============================================================
+
+    private void handleDeviceEvent(String topic, String payload) throws Exception {
+        Map<String, Object> event = objectMapper.readValue(payload, new TypeReference<Map<String, Object>>() {});
+        String source = event.get("source") != null ? event.get("source").toString() : "";
+        if (!"FINGERPRINT".equalsIgnoreCase(source) || fingerprintService == null) {
+            log.debug("Ignoring device event from [{}] (source={})", topic, source);
+            return;
+        }
+        String[] parts = topic.split("/");
+        String deviceSegment = null;
+        for (int i = 0; i + 1 < parts.length; i++) {
+            if ("devices".equals(parts[i])) {
+                deviceSegment = parts[i + 1];
+            }
+        }
+        Object payloadDevice = event.get("deviceId");
+        UUID deviceId = parseUuid(deviceSegment);
+        if (deviceId == null && payloadDevice != null) {
+            deviceId = parseUuid(payloadDevice.toString());
+        }
+        if (deviceId == null) {
+            log.warn("Fingerprint event without a valid device id. Topic: [{}]", topic);
+            return;
+        }
+        fingerprintService.handleNodeEvent(deviceId, event);
+    }
+
+    private static UUID parseUuid(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return UUID.fromString(value.trim());
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
 
     // =============================================================
     // TELEMETRY

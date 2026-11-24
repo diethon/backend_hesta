@@ -107,6 +107,7 @@ public class MqttConfig {
                 topicPrefix + "/+/devices/+/sensor",
                 topicPrefix + "/+/devices/+/status",
                 topicPrefix + "/+/devices/+/telemetry",
+                topicPrefix + "/+/devices/+/event",
                 topicPrefix + "/+/discovery",
                 topicPrefix + "/+/register",
                 topicPrefix + "/+/catalog",
