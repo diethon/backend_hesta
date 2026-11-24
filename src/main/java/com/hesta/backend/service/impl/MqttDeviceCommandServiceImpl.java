@@ -1,5 +1,7 @@
 package com.hesta.backend.service.impl;
 
+import com.hesta.backend.dto.request.AutomationEventRequest;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hesta.backend.config.mqtt.MqttGateway;
 import com.hesta.backend.dto.command.CommandResult;
@@ -45,6 +47,11 @@ import java.util.concurrent.TimeUnit;
 public class MqttDeviceCommandServiceImpl implements DeviceCommandService {
 
     private final MqttGateway mqttGateway;
+    // Lazy: the engine sends its commands through this service.
+    @org.springframework.beans.factory.annotation.Autowired(required = false) @org.springframework.context.annotation.Lazy
+    private com.hesta.backend.service.AutomationEngine automationEngine;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.hesta.backend.config.mqtt.AutomationDispatcher automationDispatcher;
     private final DeviceRepository deviceRepository;
     private final ObjectMapper objectMapper;
 
@@ -630,13 +637,48 @@ public class MqttDeviceCommandServiceImpl implements DeviceCommandService {
         return future;
     }
 
+    private static final ObjectMapper FAST_ACK_MAPPER = new ObjectMapper();
+
+    /**
+     * Resolves the waiting command as soon as its /ack or /state arrives, before the message queues behind slow
+     * DB writes on the inbound partition threads (that queue made acks miss the timeout under scenes/automations).
+     * Only clear successes are handled here; everything else still goes through MqttMessageReceiver as before.
+     */
+    public static void resolveFromInbound(String topic, String payload) {
+        boolean isAck = topic.endsWith("/ack");
+        if (!isAck && !topic.endsWith("/state")) return;
+        try {
+            Map<String, Object> data = FAST_ACK_MAPPER.readValue(payload, new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
+            Object stateObj = data.get("state");
+            @SuppressWarnings("unchecked")
+            Map<String, Object> state = stateObj instanceof Map<?, ?> m ? (Map<String, Object>) m : data;
+            if (isAck) {
+                String status = String.valueOf(data.get("status")).trim().toUpperCase(java.util.Locale.ROOT);
+                Object commandId = data.get("commandId");
+                UUID deviceId = commandId == null ? null : commandDeviceMap.get(commandId.toString());
+                if (deviceId != null && ("SUCCESS".equals(status) || "OK".equals(status)) && data.get("errorCode") == null) {
+                    completeDeviceCommand(deviceId, state);
+                }
+            } else {
+                String[] parts = topic.split("/");
+                completeDeviceCommand(UUID.fromString(parts[parts.length - 2]), state);
+            }
+        } catch (Exception ignored) {
+            // malformed payload or non-UUID local device id: the normal receiver path handles it
+        }
+    }
+
     public static void completeDeviceCommand(UUID deviceId, Map<String, Object> state) {
         commandStartTimes.remove(deviceId);
         CompletableFuture<CommandResult> future = activeDeviceCommands.remove(deviceId);
         if (future != null && !future.isDone()) {
+            // the real id, so execution history can be matched to the MQTT command and its ACK
+            String commandId = pendingCommands.entrySet().stream().filter(e -> e.getValue() == future)
+                    .map(Map.Entry::getKey).findFirst().orElse(null);
             pendingCommands.values().remove(future);
-            future.complete(CommandResult.builder()
-                    .commandId(UUID.randomUUID().toString())
+            // async: the scene/automation continuation (next action's DB lookup) must not run on an MQTT thread
+            future.completeAsync(() -> CommandResult.builder()
+                    .commandId(commandId)
                     .success(true)
                     .status("SUCCESS")
                     .acknowledgedState(state)
@@ -1164,9 +1206,22 @@ public class MqttDeviceCommandServiceImpl implements DeviceCommandService {
             deviceRepository.save(device);
             log.info("Updated device {} currentState in DB: {}", device.getId(), currentState);
             publishStateChanged(device);
+            triggerAutomationOnState(device, currentState);
         } catch (Exception e) {
             log.error("Failed to update currentState for device {}", device.getId(), e);
         }
+    }
+
+    /**
+     * A device changed because it ACKed a command (app, web, scene or rule): rules watching it ("when the light
+     * turns on") see it like a state report. Async and edge-triggered, so a rule chain cannot loop on itself.
+     */
+    private void triggerAutomationOnState(Device device, Map<String, Object> state) {
+        UUID homeId = getHomeId(device);
+        if (homeId == null || automationEngine == null || automationDispatcher == null) return;
+        AutomationEventRequest event = AutomationEventRequest.builder().sourceDeviceId(device.getId()).eventType("EVENT")
+                .data(new HashMap<>(state)).stateReport(true).commandEcho(true).build();
+        automationDispatcher.dispatch(() -> automationEngine.process(homeId, event));
     }
 
     /**

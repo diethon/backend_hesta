@@ -106,6 +106,26 @@ class RecommendationServiceTest {
     }
 
     @Test
+    void callsMlServiceWithNoTransactionOpen() {
+        var open = AutomationEngineTest.TransactionCounter.install(service);
+        when(homeRepository.findById(homeId)).thenReturn(Optional.of(home));
+        when(recommendations.findAllByHomeIdOrderByCreatedAtDesc(homeId)).thenAnswer(invocation -> {
+            assertThat(open.get()).as("proposals are filtered and saved inside a transaction").isEqualTo(1);
+            return List.of();
+        });
+        int[] openDuringMlCall = {-1};
+        when(mlServiceClient.generateRecommendations(eq(homeId), any(), any(), anyDouble())).thenAnswer(invocation -> {
+            openDuringMlCall[0] = open.get();
+            return List.of();
+        });
+
+        service.generateForSystem(homeId, OffsetDateTime.now().minusDays(14), OffsetDateTime.now());
+
+        assertThat(openDuringMlCall[0]).as("no DB transaction held during the slow ML call").isZero();
+        assertThat(open.get()).isZero();
+    }
+
+    @Test
     void skipsProposalsBelowConfidenceThreshold() {
         when(homeRepository.findById(homeId)).thenReturn(Optional.of(home));
         when(recommendations.findAllByHomeIdOrderByCreatedAtDesc(homeId)).thenReturn(List.of());
@@ -190,6 +210,23 @@ class RecommendationServiceTest {
         List<RecommendationResponse> result = service.generateForSystem(homeId, from, to);
 
         assertThat(result).isEmpty();
+        verify(recommendations, never()).save(any());
+    }
+
+    @Test
+    void skipsSensorsEvenWithoutACapabilityList() {
+        when(homeRepository.findById(homeId)).thenReturn(Optional.of(home));
+        when(recommendations.findAllByHomeIdOrderByCreatedAtDesc(homeId)).thenReturn(List.of());
+        device.setDeviceType("LUX_SENSOR");
+        device.setCapabilities(new java.util.HashMap<>()); // empty: supportsAction would say yes to anything
+        when(devices.findById(deviceId)).thenReturn(Optional.of(device));
+        OffsetDateTime to = OffsetDateTime.now();
+        OffsetDateTime from = to.minusDays(14);
+        when(mlServiceClient.generateRecommendations(eq(homeId), eq(from), eq(to), anyDouble())).thenReturn(List.of(
+                MlRecommendationProposal.builder().deviceId(deviceId).deviceName(device.getName()).action("TURN_ON")
+                        .time("06:44:00").confidence(0.95).eligible(true).engineType("ML").modelVersion("rf").build()));
+
+        assertThat(service.generateForSystem(homeId, from, to)).isEmpty();
         verify(recommendations, never()).save(any());
     }
 
