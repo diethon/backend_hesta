@@ -21,6 +21,42 @@ from app.text_normalize import strip_vietnamese_tones
 
 logger = logging.getLogger(__name__)
 
+# Các nhóm đồng nghĩa ngữ nghĩa cho tên kịch bản (giúp "bật kịch bản đi ngủ" khớp được "Chúc ngủ ngon",
+# "bật kịch bản thức dậy" khớp được "Chào buổi sáng", "bật kịch bản rời nhà" khớp được "Ra ngoài"...)
+# Lưu ý: CHỈ dùng làm bước mở rộng khi tên người dùng gọi không khớp trực tiếp kịch bản nào trong nhà!
+_SCENE_SYNONYM_GROUPS: list[list[str]] = [
+    ["di ngu", "chuc ngu ngon", "ngu ngon", "gio di ngu", "ban dem"],
+    ["chao buoi sang", "buoi sang", "thuc day", "binh minh", "sang som", "don ngay moi"],
+    ["nghi trua", "ngu trua", "buoi trua", "gio nghi trua"],
+    ["ve nha", "ve den nha", "ve toi nha", "chao mung ve nha", "da ve nha", "welcome home"],
+    ["ra ngoai", "di ra ngoai", "roi nha", "roi khoi nha", "di lam", "di hoc", "di vang", "away"],
+    ["troi lanh", "giu am", "am ap", "mua dong", "troi ret"],
+    ["troi nong", "lam mat", "giai nhiet", "mua he", "nong buc"],
+    ["troi mua", "mua roi", "chong mua", "mua to"],
+    ["buoi toi", "troi toi", "hoang hon", "chieu toi"],
+    ["xem phim", "buoi toi xem phim", "chieu phim", "rap phim", "giai tri", "movie"],
+    ["lam viec", "hoc tap", "hoc bai", "tap trung", "work", "study"],
+    ["thu gian", "doc sach", "nghi ngoi", "chill", "relax"],
+    ["tiep khach", "co khach", "tiec tung", "mo tiec", "party", "sinh nhat"],
+    ["an toi", "bua toi", "nau an", "vao bep", "an com"],
+    ["lang man", "hen ho", "romantic"],
+    ["an ninh", "di du lich", "vang nha", "chong trom", "bao ve", "khoa nha"],
+    ["tiet kiem dien", "tiet kiem nang luong", "eco"],
+    ["karaoke", "hat karaoke", "hat ho", "ca hat"],
+    ["choi game", "gaming", "chien game"],
+]
+
+
+def _expand_scene_synonyms(q_clean: str) -> list[str]:
+    """Trả về danh sách tên kịch bản đồng nghĩa với `q_clean` (không bao gồm chính nó)."""
+    expanded: list[str] = []
+    for group in _SCENE_SYNONYM_GROUPS:
+        if q_clean in group:
+            for item in group:
+                if item != q_clean and item not in expanded:
+                    expanded.append(item)
+    return expanded
+
 
 @dataclass
 class SceneDirectoryConfig:
@@ -181,17 +217,31 @@ class SceneDirectory:
         if not scenes:
             return None
 
+        # 1. Thử khớp trực tiếp với query + aliases truyền vào trước (tránh cướp nếu nhà có ĐÚNG tên đó)
         matched = self._match_in_list(q_raw, scenes, aliases=aliases)
         if matched is not None:
             return matched
 
-        # Cache miss (VD người dùng vừa tạo kịch bản mới trong khi cache vẫn chứa kịch bản cũ):
-        # Refresh on-demand 1 lần (chống spam trong vòng 2s) rồi tìm lại!
+        # 2. Mở rộng từ đồng nghĩa ngữ nghĩa (VD: "đi ngủ" <-> "Chúc ngủ ngon", "thức dậy" <-> "Chào buổi sáng")
+        q_norm = strip_vietnamese_tones(q_raw.lower()).strip()
+        q_clean = re.sub(r"^(?:kich\s+ban|ket\s+ban|ket\s+bai|kich\s+bang|ngu\s+canh|che\s+do)\s+", "", q_norm).strip() or q_norm
+        syn_aliases = list(aliases or []) + _expand_scene_synonyms(q_clean)
+        if syn_aliases and len(syn_aliases) > len(aliases or []):
+            matched_syn = self._match_in_list(q_raw, scenes, aliases=syn_aliases)
+            if matched_syn is not None:
+                return matched_syn
+
+        # 3. Cache miss (VD người dùng vừa tạo kịch bản mới trong khi cache vẫn chứa kịch bản cũ):
+        # Refresh on-demand 1 lần (chống spam trong vòng 2s) rồi tìm lại (cả trực tiếp lẫn đồng nghĩa)!
         if time.time() - self._last_refresh_time >= 2.0:
             if self.refresh(home_id=home_id):
                 fresh_scenes = self.list_scenes(home_id)
                 if fresh_scenes:
-                    return self._match_in_list(q_raw, fresh_scenes, aliases=aliases)
+                    fresh_direct = self._match_in_list(q_raw, fresh_scenes, aliases=aliases)
+                    if fresh_direct is not None:
+                        return fresh_direct
+                    if syn_aliases and len(syn_aliases) > len(aliases or []):
+                        return self._match_in_list(q_raw, fresh_scenes, aliases=syn_aliases)
         return None
 
     def _match_in_list(

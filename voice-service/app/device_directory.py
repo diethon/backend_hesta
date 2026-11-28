@@ -48,6 +48,7 @@ class DeviceInfo:
     home_id: str
     settings: dict[str, Any] = field(default_factory=dict)
     status: str = "ONLINE"
+    current_state: dict[str, Any] = field(default_factory=dict)
 
 
 # Ngữ cảnh ánh sáng gợi ý mặc định (Built-in Mood Presets) đồng bộ với Frontend
@@ -254,6 +255,14 @@ class DeviceDirectory:
                     if any(w in db_name for w in ["rèm", "màn", "curtain"]):
                         types_to_register.add("curtain")
 
+                # Nếu là cảm biến, đăng ký thêm loại tổng quát 'sensor' và 'temp_humid_sensor' để truy vấn nhiệt độ/độ ẩm
+                if "sensor" in db_type:
+                    types_to_register.add("sensor")
+                    if any(k in db_type for k in ["temp", "humid", "dht", "env"]) or any(
+                        k in db_name for k in ["nhiệt độ", "độ ẩm", "dht", "môi trường"]
+                    ):
+                        types_to_register.add("temp_humid_sensor")
+
                 # Nếu nó là bộ điều khiển hồng ngoại (IR_REMOTE), phân loại thêm dựa vào tên
                 if db_type == "ir_remote":
                     if "điều hòa" in db_name or "điều hoà" in db_name or "máy lạnh" in db_name or "ac" in db_name:
@@ -264,6 +273,7 @@ class DeviceDirectory:
                         types_to_register.add("fan")
 
                 dev_settings = dev.get("settings") if isinstance(dev.get("settings"), dict) else {}
+                dev_current_state = dev.get("currentState") if isinstance(dev.get("currentState"), dict) else {}
                 dev_status = str(dev.get("status", "ONLINE")).upper()
                 for t in types_to_register:
                     info = DeviceInfo(
@@ -274,6 +284,7 @@ class DeviceDirectory:
                         home_id=str(dev.get("homeId", dev.get("home_id", ""))),
                         settings=dev_settings,
                         status=dev_status,
+                        current_state=dev_current_state,
                     )
                     key = (info.home_id, info.room_name, t)
                     if key not in cache:
@@ -727,3 +738,50 @@ class DeviceDirectory:
                                     names.add(opt["name"].strip())
 
         return sorted(list(names))
+
+    def get_all_devices(self, home_id: str = "", include_sensors: bool = False) -> list[DeviceInfo]:
+        """Lấy danh sách thiết bị duy nhất (dedup theo device_id) thuộc ngôi nhà."""
+        seen: dict[str, DeviceInfo] = {}
+        with self._lock:
+            for (h_id, _, d_type), d_list in self._cache.items():
+                if home_id and h_id and h_id != home_id:
+                    continue
+                is_sensor = "sensor" in d_type
+                if is_sensor and not include_sensors:
+                    continue
+                for dev in d_list:
+                    if dev.device_id not in seen:
+                        seen[dev.device_id] = dev
+        return list(seen.values())
+
+    @staticmethod
+    def is_device_active(dev: DeviceInfo) -> bool | None:
+        """Suy luận thiết bị có đang BẬT / MỞ hay không từ current_state (trả None nếu thiếu dữ liệu)."""
+        state = dev.current_state or {}
+        if not state:
+            return None
+        for key in ("power", "isOn", "on", "active", "running"):
+            if key in state and state[key] is not None:
+                val = state[key]
+                if isinstance(val, bool):
+                    return val
+                s_val = str(val).strip().upper()
+                if s_val in {"ON", "TRUE", "1", "ACTIVE", "RUNNING", "OPEN", "UNLOCKED"}:
+                    return True
+                if s_val in {"OFF", "FALSE", "0", "INACTIVE", "STOPPED", "CLOSED", "LOCKED"}:
+                    return False
+        if "state" in state and state["state"] is not None:
+            s_val = str(state["state"]).strip().upper()
+            if s_val in {"ON", "OPEN", "OPENING", "UNLOCKED", "ACTIVE", "RUNNING", "TRUE"}:
+                return True
+            if s_val in {"OFF", "CLOSED", "CLOSING", "LOCKED", "INACTIVE", "STOPPED", "FALSE"}:
+                return False
+        if "open" in state and isinstance(state["open"], bool):
+            return state["open"]
+        if "locked" in state and isinstance(state["locked"], bool):
+            return not state["locked"]
+        if "position" in state and isinstance(state["position"], (int, float)):
+            return state["position"] > 0
+        if "brightness" in state and isinstance(state["brightness"], (int, float)):
+            return state["brightness"] > 0
+        return None
