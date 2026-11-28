@@ -18,6 +18,11 @@ public interface DeviceService {
 
     DeviceResponse updateDeviceConfig(UUID userId, UUID deviceId, DeviceUpdateRequest request);
 
+    /**
+     * Ghim / bỏ ghim thiết bị vào mục "Thiết bị yêu thích" của RIÊNG người dùng này. Chỉ cần quyền xem thiết bị.
+     */
+    DeviceResponse setDeviceFavorite(UUID userId, UUID deviceId, boolean favorite);
+
     void removeDevice(UUID userId, UUID deviceId);
 
     List<com.hesta.backend.dto.response.DeviceStateHistoryResponse> getDeviceHistory(UUID userId, UUID deviceId);

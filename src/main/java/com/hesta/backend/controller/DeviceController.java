@@ -245,6 +245,24 @@ public class DeviceController {
                 .build());
     }
 
+    @PutMapping("/devices/{deviceId}/favorite")
+    public ResponseEntity<ApiResponse<DeviceResponse>> setDeviceFavorite(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @PathVariable UUID deviceId,
+            @Valid @RequestBody com.hesta.backend.dto.request.DeviceFavoriteRequest request) {
+        if (userDetails == null) {
+            throw new com.hesta.backend.exception.AppException(com.hesta.backend.exception.ErrorCode.UNAUTHENTICATED);
+        }
+        boolean favorite = request.getFavorite();
+        DeviceResponse result = deviceService.setDeviceFavorite(userDetails.getId(), deviceId, favorite);
+
+        return ResponseEntity.ok(ApiResponse.<DeviceResponse>builder()
+                .code(1000)
+                .message(favorite ? "Đã thêm vào thiết bị yêu thích" : "Đã bỏ khỏi thiết bị yêu thích")
+                .result(result)
+                .build());
+    }
+
     @DeleteMapping("/devices/{deviceId}")
     public ResponseEntity<ApiResponse<Void>> removeDevice(
             @AuthenticationPrincipal CustomUserDetails userDetails,

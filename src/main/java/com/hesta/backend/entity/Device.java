@@ -227,7 +227,6 @@ public class Device {
 
     @Column(name = "last_seen")
     private OffsetDateTime lastSeen;
-
     public boolean supportsAction(String action) {
 
         if (this.capabilities == null || this.capabilities.isEmpty()) return true;

@@ -11,6 +11,7 @@ import com.hesta.backend.dto.response.DeviceResponse;
 import com.hesta.backend.entity.Device;
 
 import com.hesta.backend.entity.Room;
+import com.hesta.backend.entity.UserFavoriteDevice;
 
 import com.hesta.backend.repository.DeviceRepository;
 
@@ -60,6 +61,8 @@ import java.util.Map;
 
 import java.util.HashMap;
 
+import java.util.Set;
+
 import java.util.UUID;
 
 import java.util.concurrent.ConcurrentHashMap;
@@ -92,6 +95,8 @@ public class DeviceServiceImpl implements DeviceService {
 
     private final TwinSnapshotMapper twinSnapshotMapper;
     private final com.hesta.backend.service.automation.DeviceReferenceCleaner deviceReferenceCleaner;
+    private final com.hesta.backend.repository.UserFavoriteDeviceRepository userFavoriteDeviceRepository;
+    private final com.hesta.backend.repository.UserRepository userRepository;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
 
     private com.hesta.backend.service.ManualOverrideService manualOverrideService;
@@ -190,6 +195,7 @@ public class DeviceServiceImpl implements DeviceService {
                 ? manualOverrideService.getOverridesUntil(deviceIds)
 
                 : Collections.emptyMap();
+        Set<UUID> favorites = favoriteDeviceIds(userId);
 
         return visibleDevices.stream().map(device -> {
             DeviceResponse res = DeviceResponse.fromEntity(device);
@@ -203,6 +209,7 @@ public class DeviceServiceImpl implements DeviceService {
                 res.setManualOverrideActive(until != null);
                 AccessLevel level = (ctx != null) ? homeAuthorizationService.effectiveLevel(ctx, device) : null;
                 res.setAccessLevel(level != null ? level : AccessLevel.CONTROL);
+                res.setIsFavorite(favorites.contains(device.getId()));
             }
 
             return res;
@@ -225,6 +232,7 @@ public class DeviceServiceImpl implements DeviceService {
         UUID homeId = room.getHome().getId();
         checkHomeAccess(userId, homeId);
         MemberAccessContext ctx = homeAuthorizationService.loadAccessContext(homeId, userId);
+        Set<UUID> favorites = favoriteDeviceIds(userId);
 
         return deviceRepository.findByRoomId(roomId).stream()
                 .filter(d -> !d.isDeleted())
@@ -240,6 +248,7 @@ public class DeviceServiceImpl implements DeviceService {
                     if (res != null) {
                         AccessLevel level = (ctx != null) ? homeAuthorizationService.effectiveLevel(ctx, d) : null;
                         res.setAccessLevel(level != null ? level : AccessLevel.CONTROL);
+                        res.setIsFavorite(favorites.contains(d.getId()));
                     }
                     return res;
                 })
@@ -297,8 +306,15 @@ public class DeviceServiceImpl implements DeviceService {
         if (res != null) {
             AccessLevel level = (ctx != null) ? homeAuthorizationService.effectiveLevel(ctx, device) : null;
             res.setAccessLevel(level != null ? level : AccessLevel.CONTROL);
+            res.setIsFavorite(userFavoriteDeviceRepository.existsByUserIdAndDeviceId(userId, deviceId));
         }
         return res;
+    }
+
+    /** Thiết bị mà người dùng này đã ghim vào mục yêu thích (riêng từng người). */
+    private Set<UUID> favoriteDeviceIds(UUID userId) {
+        Set<UUID> ids = userFavoriteDeviceRepository.findDeviceIdsByUserId(userId);
+        return ids != null ? ids : Collections.emptySet();
     }
 
 
@@ -635,8 +651,42 @@ public class DeviceServiceImpl implements DeviceService {
         if (energyAnalyticsService != null && getHomeId(device) != null) {
             energyAnalyticsService.evictHomeAndDeviceCache(getHomeId(device), deviceId);
         }
-        return DeviceResponse.fromEntity(saved);
+        DeviceResponse res = DeviceResponse.fromEntity(saved);
+        if (res != null) {
+            res.setIsFavorite(userFavoriteDeviceRepository.existsByUserIdAndDeviceId(userId, deviceId));
+        }
+        return res;
 
+    }
+
+
+
+    @Override
+    @Transactional
+    public DeviceResponse setDeviceFavorite(UUID userId, UUID deviceId, boolean favorite) {
+        Device device = deviceRepository.findById(deviceId)
+                .filter(d -> !d.isDeleted())
+                .orElseThrow(() -> new AppException(ErrorCode.DEVICE_NOT_FOUND));
+
+        // Yêu thích chỉ ảnh hưởng hiển thị, nên thành viên có quyền xem thiết bị là đủ (không cần chủ nhà).
+        checkHomeAccess(userId, getHomeId(device));
+        homeAuthorizationService.requireDeviceAccess(userId, deviceId, AccessLevel.VIEW);
+
+        boolean current = userFavoriteDeviceRepository.existsByUserIdAndDeviceId(userId, deviceId);
+        if (favorite && !current) {
+            userFavoriteDeviceRepository.save(UserFavoriteDevice.builder()
+                    .user(userRepository.getReferenceById(userId))
+                    .device(device)
+                    .build());
+        } else if (!favorite && current) {
+            userFavoriteDeviceRepository.deleteByUserIdAndDeviceId(userId, deviceId);
+        }
+
+        DeviceResponse res = mapWithOverride(device);
+        if (res != null) {
+            res.setIsFavorite(favorite);
+        }
+        return res;
     }
 
 

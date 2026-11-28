@@ -44,6 +44,12 @@ public class DeviceResponse {
     private OffsetDateTime createdAt;
     private OffsetDateTime updatedAt;
     private OffsetDateTime lastSeen;
+    /**
+     * Whether the CURRENT user pinned this device (per-user, table user_favorite_devices).
+     * Serialized as "isFavorite" (Lombok getter getIsFavorite). Null in responses not tied to a user
+     * (e.g. realtime broadcasts to the whole home).
+     */
+    private Boolean isFavorite;
 
     public static DeviceResponse fromEntity(Device device) {
         if (device == null) {
@@ -77,8 +83,7 @@ public class DeviceResponse {
                 .digitalTwinZ(device.getDigitalTwinZ())
                 .createdAt(device.getCreatedAt())
                 .updatedAt(device.getUpdatedAt())
-                .lastSeen(device.getLastSeen() != null ? device.getLastSeen() : device.getUpdatedAt())
-                .build();
+                .lastSeen(device.getLastSeen() != null ? device.getLastSeen() : device.getUpdatedAt())                .build();
     }
 
 }
