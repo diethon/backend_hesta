@@ -304,6 +304,49 @@ class EnergyAnalyticsServiceImplTest {
     }
 
     @Test
+    void getHomeEnergyAnalytics_limitsHistoryToLiveHourOnlyForDevicesWithRollups() {
+        UUID homeId = UUID.randomUUID();
+        Device rolled = Device.builder().id(UUID.randomUUID()).deviceType("LIGHT").settings(Map.of("wattage", 1000))
+                .status(DeviceStatus.ONLINE).currentState(Map.of("power", "OFF")).build();
+        Device raw = Device.builder().id(UUID.randomUUID()).deviceType("LIGHT").settings(Map.of("wattage", 1000))
+                .status(DeviceStatus.ONLINE).currentState(Map.of("power", "OFF")).build();
+        OffsetDateTime now = OffsetDateTime.parse("2026-11-20T12:30:00+07:00");
+        OffsetDateTime hour = now.truncatedTo(ChronoUnit.HOURS);
+        OffsetDateTime from = hour.minusHours(23);
+        DeviceEnergyRollup rollup = DeviceEnergyRollup.builder().deviceId(rolled.getId())
+                .bucketStart(hour.minusHours(1)).kwh(BigDecimal.ONE).build();
+        DeviceStateHistory carryOn = DeviceStateHistory.builder().device(rolled).changedAt(hour.minusHours(1))
+                .newState(Map.of("power", "ON")).build();
+        DeviceStateHistory rawOn = DeviceStateHistory.builder().device(raw).changedAt(hour.minusHours(4))
+                .previousState(Map.of("power", "OFF")).newState(Map.of("power", "ON")).build();
+        DeviceStateHistory rawOff = DeviceStateHistory.builder().device(raw).changedAt(hour.minusHours(2))
+                .newState(Map.of("power", "OFF")).build();
+
+        List<UUID> allIds = List.of(rolled.getId(), raw.getId());
+        DeviceEnergyRollupRepository rollups = mock(DeviceEnergyRollupRepository.class);
+        energyAnalyticsService.setRollupRepository(rollups);
+        when(deviceRepository.findByHomeIdWithRoomAndNode(homeId)).thenReturn(List.of(rolled, raw));
+        when(rollups.findByDeviceIdInAndBucketStartGreaterThanEqualAndBucketStartLessThanOrderByBucketStartAsc(
+                allIds, from, hour)).thenReturn(List.of(rollup));
+        when(historyRepository.findLatestBeforeByDeviceIds(anyList(), any())).thenReturn(List.of());
+        when(historyRepository.findLatestBeforeByDeviceIds(List.of(rolled.getId()), hour)).thenReturn(List.of(carryOn));
+        when(historyRepository.findByDeviceIdsAndChangedAtBetween(anyList(), any(), any())).thenReturn(List.of());
+        when(historyRepository.findByDeviceIdsAndChangedAtBetween(List.of(raw.getId()), from, now))
+                .thenReturn(List.of(rawOn, rawOff));
+
+        try (var clock = mockStatic(EnergyPowerCalculator.class, CALLS_REAL_METHODS)) {
+            clock.when(EnergyPowerCalculator::nowVn).thenReturn(now);
+            EnergyAnalyticsResponse response = energyAnalyticsService.getHomeEnergyAnalytics(UUID.randomUUID(), homeId, "24H");
+
+            // 1 kWh rollup + 0.5 kWh carried into the live hour + 2 kWh from raw history.
+            assertThat(response.getSummary().getTotalKwh()).isEqualTo(3.5);
+            assertThat(response.getTimeSeries().getLast().getKwh()).isEqualTo(0.5);
+        }
+        verify(historyRepository).findByDeviceIdsAndChangedAtBetween(List.of(rolled.getId()), hour, now);
+        verify(historyRepository, never()).findByDeviceIdsAndChangedAtBetween(allIds, from, now);
+    }
+
+    @Test
     void getHomeEnergyAnalytics_isolatesCacheBetweenOwnerAndCustomMember() {
         UUID ownerId = UUID.randomUUID();
         UUID memberId = UUID.randomUUID();
