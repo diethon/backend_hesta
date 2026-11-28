@@ -19,6 +19,10 @@ public interface DeviceGroupRepository extends JpaRepository<DeviceGroup, UUID> 
     @Query("SELECT g FROM DeviceGroup g LEFT JOIN FETCH g.devices WHERE g.id = :id AND g.home.id = :homeId")
     Optional<DeviceGroup> findByIdAndHomeId(@Param("id") UUID id, @Param("homeId") UUID homeId);
 
+    /** Groups of a home without their devices (names / ids only). */
+    @Query("SELECT g FROM DeviceGroup g WHERE g.home.id = :homeId ORDER BY g.name ASC")
+    List<DeviceGroup> findByHomeIdOrderByName(@Param("homeId") UUID homeId);
+
     @Query("SELECT DISTINCT g FROM DeviceGroup g LEFT JOIN FETCH g.devices WHERE EXISTS (SELECT 1 FROM g.devices d WHERE d.id = :deviceId)")
     List<DeviceGroup> findAllContainingDevice(@Param("deviceId") UUID deviceId);
 }

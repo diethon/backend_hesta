@@ -5,6 +5,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.multipart.support.MissingServletRequestPartException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -86,9 +89,21 @@ public class GlobalExceptionHandler {
         return errorResponse(ErrorCode.AVATAR_FILE_REQUIRED);
     }
 
+    /**
+     * {@code @PreAuthorize} trên các route permitAll (vd. /api/v1/devices/**) ném AccessDeniedException ngay cả khi
+     * nguyên nhân là chưa đăng nhập / access token hết hạn. Trường hợp đó phải trả 401 (UNAUTHENTICATED) để client
+     * refresh token; chỉ người đã xác thực nhưng thiếu quyền mới nhận 403 (UNAUTHORIZED).
+     */
     @ExceptionHandler(AccessDeniedException.class)
     public ResponseEntity<ApiResponse<Object>> handleAccessDeniedException(AccessDeniedException exception) {
-        return errorResponse(ErrorCode.UNAUTHORIZED);
+        return errorResponse(isAuthenticated() ? ErrorCode.UNAUTHORIZED : ErrorCode.UNAUTHENTICATED);
+    }
+
+    private static boolean isAuthenticated() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        return authentication != null
+                && authentication.isAuthenticated()
+                && !(authentication instanceof AnonymousAuthenticationToken);
     }
 
     /**

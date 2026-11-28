@@ -41,6 +41,8 @@ class DeviceServiceTest {
     @Mock DeviceStateHistoryRepository deviceStateHistoryRepository;
     @Mock RealtimeEventPublisher realtimeEventPublisher;
     @Mock com.hesta.backend.service.automation.DeviceReferenceCleaner deviceReferenceCleaner;
+    @Mock com.hesta.backend.repository.UserFavoriteDeviceRepository userFavoriteDeviceRepository;
+    @Mock com.hesta.backend.repository.UserRepository userRepository;
     @InjectMocks DeviceServiceImpl service;
 
     @Test
@@ -364,5 +366,79 @@ class DeviceServiceTest {
         assertThat(response.getCapabilities()).anyMatch(c -> c.getCode().equals("BRIGHTNESS"));
         assertThat(response.getCapabilities()).anyMatch(c -> c.getCode().equals("TEMPERATURE"));
         verify(homeAuthorizationService).requireAccess(userId, homeId);
+    }
+
+    private static Device favoriteTestDevice(UUID deviceId, UUID homeId) {
+        return Device.builder().id(deviceId)
+                .room(Room.builder().home(Home.builder().id(homeId).build()).build())
+                .name("Cua cuon").deviceType("ROLLING_DOOR").status(DeviceStatus.ONLINE)
+                .currentState(Map.of()).build();
+    }
+
+    @Test
+    void setDeviceFavorite_addsRowForCurrentUserOnly() {
+        UUID userId = UUID.randomUUID();
+        UUID homeId = UUID.randomUUID();
+        UUID deviceId = UUID.randomUUID();
+        Device device = favoriteTestDevice(deviceId, homeId);
+        User user = User.builder().id(userId).build();
+        when(deviceRepository.findById(deviceId)).thenReturn(Optional.of(device));
+        when(userFavoriteDeviceRepository.existsByUserIdAndDeviceId(userId, deviceId)).thenReturn(false);
+        when(userRepository.getReferenceById(userId)).thenReturn(user);
+
+        var response = service.setDeviceFavorite(userId, deviceId, true);
+
+        assertThat(response.getIsFavorite()).isTrue();
+        var captor = org.mockito.ArgumentCaptor.forClass(com.hesta.backend.entity.UserFavoriteDevice.class);
+        verify(userFavoriteDeviceRepository).save(captor.capture());
+        assertThat(captor.getValue().getUser()).isSameAs(user);
+        assertThat(captor.getValue().getDevice()).isSameAs(device);
+        verify(homeAuthorizationService).requireAccess(userId, homeId);
+        verify(homeAuthorizationService).requireDeviceAccess(userId, deviceId, com.hesta.backend.enums.AccessLevel.VIEW);
+    }
+
+    @Test
+    void setDeviceFavorite_removeDeletesOnlyThisUsersRow() {
+        UUID userId = UUID.randomUUID();
+        UUID deviceId = UUID.randomUUID();
+        when(deviceRepository.findById(deviceId)).thenReturn(Optional.of(favoriteTestDevice(deviceId, UUID.randomUUID())));
+        when(userFavoriteDeviceRepository.existsByUserIdAndDeviceId(userId, deviceId)).thenReturn(true);
+
+        assertThat(service.setDeviceFavorite(userId, deviceId, false).getIsFavorite()).isFalse();
+        verify(userFavoriteDeviceRepository).deleteByUserIdAndDeviceId(userId, deviceId);
+        verify(userFavoriteDeviceRepository, times(0)).save(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void setDeviceFavorite_unchangedValueSkipsWrite() {
+        UUID userId = UUID.randomUUID();
+        UUID deviceId = UUID.randomUUID();
+        when(deviceRepository.findById(deviceId)).thenReturn(Optional.of(favoriteTestDevice(deviceId, UUID.randomUUID())));
+        when(userFavoriteDeviceRepository.existsByUserIdAndDeviceId(userId, deviceId)).thenReturn(true);
+
+        assertThat(service.setDeviceFavorite(userId, deviceId, true).getIsFavorite()).isTrue();
+        verify(userFavoriteDeviceRepository, times(0)).save(org.mockito.ArgumentMatchers.any());
+        verify(userFavoriteDeviceRepository, times(0)).deleteByUserIdAndDeviceId(userId, deviceId);
+    }
+
+    @Test
+    void setDeviceFavorite_deviceNotFoundThrowsAppException() {
+        UUID deviceId = UUID.randomUUID();
+        when(deviceRepository.findById(deviceId)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.setDeviceFavorite(UUID.randomUUID(), deviceId, true))
+                .isInstanceOf(AppException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.DEVICE_NOT_FOUND);
+    }
+
+    @Test
+    void getDeviceDetail_reportsFavoriteForRequestingUser() {
+        UUID userId = UUID.randomUUID();
+        UUID deviceId = UUID.randomUUID();
+        when(deviceRepository.findById(deviceId)).thenReturn(Optional.of(favoriteTestDevice(deviceId, UUID.randomUUID())));
+        when(userFavoriteDeviceRepository.existsByUserIdAndDeviceId(userId, deviceId)).thenReturn(true);
+
+        assertThat(service.getDeviceDetail(userId, deviceId).getIsFavorite()).isTrue();
     }
 }
