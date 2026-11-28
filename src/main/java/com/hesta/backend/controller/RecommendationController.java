@@ -1,10 +1,12 @@
 package com.hesta.backend.controller;
 
+import com.hesta.backend.dto.request.CreateAutomationRuleRequest;
 import com.hesta.backend.dto.response.ApiResponse;
 import com.hesta.backend.dto.response.MlModelStatusResponse;
 import com.hesta.backend.dto.response.RecommendationResponse;
 import com.hesta.backend.security.CustomUserDetails;
 import com.hesta.backend.service.RecommendationService;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
@@ -44,8 +46,9 @@ public class RecommendationController {
     @PostMapping("/{recommendationId}/approve")
     public ResponseEntity<ApiResponse<RecommendationResponse>> approve(
             @AuthenticationPrincipal CustomUserDetails user, @PathVariable UUID homeId,
-            @PathVariable UUID recommendationId) {
-        return ok(recommendations.approve(user.getId(), homeId, recommendationId));
+            @PathVariable UUID recommendationId,
+            @RequestBody(required = false) @Valid CreateAutomationRuleRequest editedRule) {
+        return ok(recommendations.approve(user.getId(), homeId, recommendationId, editedRule));
     }
 
     @PostMapping("/{recommendationId}/reject")
