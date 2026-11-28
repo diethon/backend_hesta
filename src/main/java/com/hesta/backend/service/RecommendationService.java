@@ -1,5 +1,6 @@
 package com.hesta.backend.service;
 
+import com.hesta.backend.dto.request.CreateAutomationRuleRequest;
 import com.hesta.backend.dto.response.MlModelStatusResponse;
 import com.hesta.backend.dto.response.RecommendationResponse;
 
@@ -16,7 +17,8 @@ public interface RecommendationService {
 
     RecommendationResponse getTopRecommendation(UUID userId, UUID homeId);
 
-    RecommendationResponse approve(UUID userId, UUID homeId, UUID recommendationId);
+    /** Creates the rule and marks the recommendation accepted; {@code editedRule} (nullable) replaces the proposed rule. */
+    RecommendationResponse approve(UUID userId, UUID homeId, UUID recommendationId, CreateAutomationRuleRequest editedRule);
 
     RecommendationResponse reject(UUID userId, UUID homeId, UUID recommendationId);
 

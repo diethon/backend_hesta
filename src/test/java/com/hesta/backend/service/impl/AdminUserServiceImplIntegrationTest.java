@@ -16,9 +16,14 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.hesta.backend.exception.AppException;
+import com.hesta.backend.exception.ErrorCode;
+
+import java.time.OffsetDateTime;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @SpringBootTest
 @Transactional
@@ -74,6 +79,30 @@ class AdminUserServiceImplIntegrationTest {
         assertThat(response).isNotNull();
         assertThat(response.content()).hasSize(1);
         assertThat(response.content().getFirst().getFullName()).isEqualTo("Super Admin");
+    }
+
+    @Test
+    @DisplayName("Admin cannot lock their own account; admin lock has no expiry")
+    void testUpdateUserStatusSelfLockAndIndefiniteLock() {
+        UUID adminId = userRepository.findAll().stream()
+                .filter(u -> u.getPlatformRole() == PlatformRole.ADMIN).findFirst().orElseThrow().getId();
+        UUID targetId = userRepository.save(User.builder()
+                .fullName("Target")
+                .email("target-" + UUID.randomUUID() + "@hesta.vn")
+                .passwordHash("hashed")
+                .platformRole(PlatformRole.USER)
+                .status(AccountStatus.LOCKED)
+                .lockedUntil(OffsetDateTime.now().plusMinutes(10))
+                .provider(AuthProvider.LOCAL)
+                .build()).getId();
+
+        assertThatThrownBy(() -> adminUserService.updateUserStatus(adminId, AccountStatus.LOCKED, adminId))
+                .isInstanceOf(AppException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.CANNOT_LOCK_SELF);
+
+        AdminUserResponse locked = adminUserService.updateUserStatus(targetId, AccountStatus.LOCKED, adminId);
+        assertThat(locked.getStatus()).isEqualTo(AccountStatus.LOCKED);
+        assertThat(locked.getLockedUntil()).isNull();
     }
 
     @Test

@@ -29,7 +29,7 @@ public interface AdminUserService {
 
     AdminUserResponse updateUser(UUID id, AdminUpdateUserRequest request);
 
-    AdminUserResponse updateUserStatus(UUID id, AccountStatus status);
+    AdminUserResponse updateUserStatus(UUID id, AccountStatus status, UUID actorId);
 
     AdminUserResponse unlockUser(UUID id);
 
