@@ -13,6 +13,7 @@ Cung cấp:
 from __future__ import annotations
 
 import asyncio
+from collections import OrderedDict
 import hashlib
 import io
 import logging
@@ -98,7 +99,9 @@ class TTSManager:
         else:
             self.piper_model_path = DEFAULT_PIPER_MODEL
 
-        self._memory_cache: dict[str, bytes] = {}
+        self._max_memory_items: int = int(os.environ.get("TTS_MAX_MEMORY_ITEMS", "300"))
+        self._max_disk_files: int = int(os.environ.get("TTS_MAX_DISK_FILES", "500"))
+        self._memory_cache: OrderedDict[str, bytes] = OrderedDict()
         self._key_locks: dict[str, asyncio.Lock] = {}
         self._warmup_task: asyncio.Task | None = None
         self._upgrade_tasks: set[str] = set()
@@ -116,10 +119,23 @@ class TTSManager:
             logger.warning("Could not create TTS cache dir: %s", e)
 
     def _get_key_lock(self, key: str) -> asyncio.Lock:
-        """Khóa lock riêng cho từng key để các câu thoại khác nhau có thể sinh đồng thời."""
+        """Khóa lock riêng cho từng key, tự dọn lock rảnh khi quá ngưỡng để tránh phình RAM."""
         if key not in self._key_locks:
+            if len(self._key_locks) > 512:
+                idle_keys = [k for k, lk in self._key_locks.items() if not lk.locked()]
+                for ik in idle_keys[:256]:
+                    self._key_locks.pop(ik, None)
             self._key_locks[key] = asyncio.Lock()
         return self._key_locks[key]
+
+    def _put_memory_cache(self, key: str, data: bytes) -> None:
+        """Lưu vào RAM cache theo chính sách LRU có giới hạn dung lượng."""
+        if not data:
+            return
+        self._memory_cache[key] = data
+        self._memory_cache.move_to_end(key)
+        while len(self._memory_cache) > self._max_memory_items:
+            self._memory_cache.popitem(last=False)
 
     def _get_cache_key(self, text: str, voice: str) -> str:
         clean = clean_tts_text(text).lower()
@@ -380,6 +396,7 @@ class TTSManager:
 
     def _lookup_exact_key(self, key: str) -> bytes | None:
         if key in self._memory_cache:
+            self._memory_cache.move_to_end(key)
             return self._memory_cache[key]
 
         file_path = self.cache_dir / f"{key}.mp3"
@@ -387,7 +404,7 @@ class TTSManager:
             try:
                 data = file_path.read_bytes()
                 if data:
-                    self._memory_cache[key] = data
+                    self._put_memory_cache(key, data)
                     return data
             except Exception as e:
                 logger.warning("Error reading disk cache for key %s: %s", key, e)
@@ -397,7 +414,7 @@ class TTSManager:
             try:
                 data = bundled_file.read_bytes()
                 if data:
-                    self._memory_cache[key] = data
+                    self._put_memory_cache(key, data)
                     return data
             except Exception as e:
                 logger.warning("Error reading bundled assets for key %s: %s", key, e)
@@ -430,18 +447,37 @@ class TTSManager:
         return None
 
     def save_to_cache(self, text: str, voice: str, data: bytes, persist_disk: bool = True) -> None:
-        """Lưu âm thanh vào RAM (và tùy chọn Disk nếu là MP3 chuẩn Hoài My)."""
+        """Lưu âm thanh vào RAM (LRU) và tùy chọn Disk nếu là MP3 chuẩn Hoài My."""
         if not data:
             return
         key = self._get_cache_key(text, voice)
-        self._memory_cache[key] = data
+        self._put_memory_cache(key, data)
 
         if persist_disk:
             file_path = self.cache_dir / f"{key}.mp3"
             try:
                 file_path.write_bytes(data)
+                self._prune_disk_cache()
             except Exception as e:
                 logger.warning("Error writing disk cache for key %s: %s", key, e)
+
+    def _prune_disk_cache(self) -> None:
+        """Giới hạn số file MP3 trên thẻ nhớ Orange Pi (xóa file cũ nhất khi vượt ngưỡng)."""
+        if self._max_disk_files <= 0 or not self.cache_dir.is_dir():
+            return
+        try:
+            files = list(self.cache_dir.glob("*.mp3"))
+            if len(files) <= self._max_disk_files:
+                return
+            files.sort(key=lambda p: p.stat().st_mtime)
+            excess = len(files) - self._max_disk_files
+            for old_file in files[:excess]:
+                try:
+                    old_file.unlink(missing_ok=True)
+                except Exception:
+                    pass
+        except Exception as e:
+            logger.debug("Disk cache prune skipped: %s", e)
 
     def preload_disk_cache(self) -> int:
         """
@@ -457,7 +493,7 @@ class TTSManager:
                         try:
                             data = p.read_bytes()
                             if data:
-                                self._memory_cache[key] = data
+                                self._put_memory_cache(key, data)
                                 loaded += 1
                         except Exception as e:
                             logger.debug("Error preloading cache file %s: %s", p, e)
@@ -468,9 +504,13 @@ class TTSManager:
 
     def get_engine_status(self) -> dict[str, Any]:
         """Trả về trạng thái các tầng TTS để kiểm tra nhanh trên /health."""
+        disk_count = len(list(self.cache_dir.glob("*.mp3"))) if self.cache_dir.is_dir() else 0
         return {
             "primaryEngine": self.primary_engine,
             "ramCachedPhrases": len(self._memory_cache),
+            "ramMaxItems": self._max_memory_items,
+            "diskCachedFiles": disk_count,
+            "diskMaxFiles": self._max_disk_files,
             "piperOfflineReady": self.is_piper_ready,
             "gttsFallbackReady": True,
             "primaryVoice": self.default_voice,
@@ -583,16 +623,17 @@ class TTSManager:
                 return self._memory_cache[piper_key]
             piper_bytes = await self.synthesize_piper(clean)
             if piper_bytes:
-                self._memory_cache[piper_key] = piper_bytes
+                self._put_memory_cache(piper_key, piper_bytes)
                 return piper_bytes
 
         if self.primary_engine == "gtts" and allow_fallback:
             gtts_key = self._get_cache_key(clean, "gtts")
             if gtts_key in self._memory_cache:
+                self._memory_cache.move_to_end(gtts_key)
                 return self._memory_cache[gtts_key]
             gtts_bytes = await self.synthesize_gtts(clean, timeout_sec=3.5)
             if gtts_bytes:
-                self._memory_cache[gtts_key] = gtts_bytes
+                self._put_memory_cache(gtts_key, gtts_bytes)
                 return gtts_bytes
 
         # Tầng 1: Kiểm tra cache Hoài My (RAM / Disk / Bundled) → < 2ms

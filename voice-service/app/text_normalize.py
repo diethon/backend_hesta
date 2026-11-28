@@ -13,18 +13,27 @@ _TONE_MARKS = {
 # Các quy tắc tự động sửa lỗi nhận diện âm học STT tiếng Việt (Web Speech API & Whisper)
 # Dùng để chuẩn hóa đẹp câu hiển thị trên giao diện (transcript) và lịch sử lệnh.
 _TRANSCRIPT_CORRECTIONS: list[tuple[re.Pattern, str]] = [
-    # "bật kết bạn ..." / "bật dùm cái kết bạn ..." / "bật kịch bảng ..." -> "... kịch bản ..."
+    # "bật kết bạn ..." / "bật kết bài ..." / "bật dùm cái kết bài ..." / "bật kịch bảng ..." -> "... kịch bản ..."
     (
         re.compile(
             r"\b(bật|mở|chạy|kích\s+hoạt|thực\s+thi|áp\s+dụng|chuyển\s+sang|đổi\s+sang|tắt|dừng|hủy|ngưng|thoát|đóng)"
-            r"((?:\s+(?:dùm|giùm|hộ|giúp|cho|tôi|mình|anh|em|cái))*)\s+"
-            r"(?:kết\s+bạn|kích\s+bản|kịch\s+bảng|kết\s+bảng|kích\s+bảng|kịch\s+bạn|kịp\s+bản)\b",
+            r"((?:\s+(?:dùm|giùm|hộ|giúp|cho|tôi|mình|anh|em|chị|cái))*)\s+"
+            r"(?:kết\s+bạn|kết\s+bài|kịch\s+bài|kích\s+bài|kết\s+bản|kích\s+bản|kịch\s+bảng|kết\s+bảng|kích\s+bảng|kịch\s+bạn|kịch\s+bãn|kịp\s+bản)\b",
             re.IGNORECASE,
         ),
         r"\1\2 kịch bản",
     ),
-    # "kịch bảng" / "kích bản" đứng độc lập
-    (re.compile(r"\b(?:kịch\s+bảng|kích\s+bản|kết\s+bảng|kích\s+bảng|kịp\s+bản)\b", re.IGNORECASE), "kịch bản"),
+    # "nhà có mấy kết bài / kết bạn" / "danh sách kết bài" -> "... kịch bản"
+    (
+        re.compile(
+            r"\b(có\s+mấy|có\s+những|có\s+bao\s+nhiêu|danh\s+sách|liệt\s+kê|xem\s+các|các)\s+"
+            r"(?:kết\s+bạn|kết\s+bài|kịch\s+bài|kích\s+bài|kết\s+bản|kích\s+bản|kịch\s+bảng|kết\s+bảng|kích\s+bảng|kịch\s+bạn|kịch\s+bãn|kịp\s+bản)\b",
+            re.IGNORECASE,
+        ),
+        r"\1 kịch bản",
+    ),
+    # "kịch bảng" / "kích bản" / "kịch bài" / "kích bài" / "kết bản" đứng độc lập
+    (re.compile(r"\b(?:kịch\s+bảng|kích\s+bản|kết\s+bảng|kích\s+bảng|kịp\s+bản|kịch\s+bài|kích\s+bài|kết\s+bản|kịch\s+bãn)\b", re.IGNORECASE), "kịch bản"),
     # "tắc đèn" / "bắt đèn" / "ngắt quạt" -> "tắt ..."
     (
         re.compile(
