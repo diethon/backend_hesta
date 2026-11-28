@@ -153,6 +153,7 @@ class VoiceCommandResponse(BaseModel):
     audioUrl: str | None = None
     audioData: str | None = None
     subCommands: list[dict[str, Any]] = []
+    needsFollowUp: bool = False
 
 
 class WarmupRoomRequest(BaseModel):
@@ -300,6 +301,20 @@ async def get_voice_tts(
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@app.get("/api/voice/suggestions")
+async def get_voice_suggestions(
+    homeId: str = "",
+    limit: int = 6,
+    x_api_key: str | None = Header(None, alias="X-API-Key"),
+):
+    """Trả về danh sách lệnh mẫu động theo phòng, thiết bị và kịch bản thực tế của ngôi nhà."""
+    _verify_api_key(x_api_key)
+    pipeline = _get_pipeline()
+    safe_limit = max(1, min(10, limit))
+    suggestions = await asyncio.to_thread(pipeline.get_dynamic_suggestions, home_id=homeId, limit=safe_limit)
+    return {"suggestions": suggestions}
+
+
 @app.post("/api/voice/process", response_model=VoiceCommandResponse)
 async def process_voice_command(
     request: VoiceCommandRequest,
@@ -320,16 +335,19 @@ async def process_voice_command(
     if not text:
         raise HTTPException(status_code=400, detail="Text command is empty")
 
-    # Cập nhật home_id nếu frontend gửi
-    if request.homeId:
-        pipeline.home_id = request.homeId
-
+    req_home_id = request.homeId or pipeline.home_id
     user_id = request.userId or (x_user_id or "")
 
-    logger.info("Processing command: '%s' (homeId=%s, userId=%s)", text, pipeline.home_id, user_id or "anonymous")
+    logger.info("Processing command: '%s' (homeId=%s, userId=%s)", text, req_home_id, user_id or "anonymous")
 
     try:
-        result = pipeline.process_text(text, user_id=user_id)
+        # Chạy pipeline đồng bộ trong worker thread để không bao giờ block event loop (Camera MJPEG / /health)
+        result = await asyncio.to_thread(
+            pipeline.process_text,
+            text,
+            user_id=user_id,
+            home_id=req_home_id,
+        )
     except Exception as e:
         logger.exception("Pipeline error")
         raise HTTPException(status_code=500, detail=str(e))
@@ -409,6 +427,7 @@ async def process_voice_command(
         audioUrl=audio_url,
         audioData=audio_data,
         subCommands=sub_commands_data,
+        needsFollowUp=bool(getattr(result, "needs_follow_up", False)),
     )
 
 

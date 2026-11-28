@@ -771,6 +771,32 @@
       ]
     },
     {
+      "action": "TURN_ON",
+      "device_type": "socket",
+      "patterns": [
+        "bật ổ cắm",
+        "mở ổ cắm",
+        "bật ổ cắm lên",
+        "bật ổ cắm thông minh",
+        "bật tất cả ổ cắm",
+        "bật hết ổ cắm",
+        "bật toàn bộ ổ cắm"
+      ]
+    },
+    {
+      "action": "TURN_OFF",
+      "device_type": "socket",
+      "patterns": [
+        "tắt ổ cắm",
+        "ngắt ổ cắm",
+        "tắt ổ cắm đi",
+        "tắt ổ cắm thông minh",
+        "tắt tất cả ổ cắm",
+        "tắt hết ổ cắm",
+        "tắt toàn bộ ổ cắm"
+      ]
+    },
+    {
       "action": "ACTIVATE_SCENE",
       "device_type": "scene",
       "patterns": [

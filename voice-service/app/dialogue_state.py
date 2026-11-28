@@ -12,6 +12,7 @@ Cơ chế:
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -29,6 +30,23 @@ class DialogueEntry:
     device_name_hint: str = ""
     home_id: str = ""
     timestamp: float = field(default_factory=time.time)
+
+
+@dataclass
+class PendingClarification:
+    """Trạng thái chờ người dùng trả lời làm rõ (VD: chọn phòng khi có nhiều thiết bị cùng loại)."""
+    action: str
+    device_type: str
+    parameters: dict[str, Any] = field(default_factory=dict)
+    device_name_hint: str = ""
+    candidate_rooms: list[str] = field(default_factory=list)
+    raw_text: str = ""
+    home_id: str = ""
+    expires_at: float = 0.0
+
+    @property
+    def is_expired(self) -> bool:
+        return time.time() > self.expires_at
 
 
 @dataclass
@@ -73,7 +91,24 @@ class DialogueState:
 
     def __init__(self, ttl_seconds: int = 45):
         self.ttl_seconds = ttl_seconds
-        self._context = DialogueContext()
+        self._lock = threading.Lock()
+        # Cô lập ngữ cảnh theo từng phiên (home_id:user_id), mặc định "" cho single-session / unit test
+        self._sessions: dict[str, DialogueContext] = {"": DialogueContext()}
+        self._pending_clarifications: dict[str, PendingClarification] = {}
+
+    @property
+    def _context(self) -> DialogueContext:
+        return self._sessions.get("", DialogueContext())
+
+    @_context.setter
+    def _context(self, value: DialogueContext) -> None:
+        self._sessions[""] = value
+
+    @staticmethod
+    def _resolve_key(session_key: str = "", home_id: str = "") -> str:
+        # Chỉ phân vùng theo session_key tường minh (pipeline luôn truyền f"{home_id}:{user_id}");
+        # khi caller không truyền session_key (single-session / legacy), giữ chung bucket "" để tương thích ngược.
+        return session_key or ""
 
     def update(
         self,
@@ -83,64 +118,117 @@ class DialogueState:
         action: str | None = None,
         home_id: str = "",
         device_name_hint: str = "",
+        session_key: str = "",
     ) -> None:
-        """Cập nhật context sau khi xử lý thành công 1 lệnh (lưu cả entry mới lẫn snapshot).
-
-        Args:
-            room: tên phòng vừa sử dụng
-            device_type: loại thiết bị vừa điều khiển
-            device_ids: danh sách device_id vừa dispatch
-            action: hành động vừa thực hiện
-            home_id: ID nhà
-            device_name_hint: gợi ý tên thiết bị (VD: "ngủ", "trần", "bàn")
-        """
+        """Cập nhật context sau khi xử lý thành công 1 lệnh (cô lập theo phiên home/user)."""
         now = time.time()
-        # Lọc bỏ các entries đã quá hạn
-        valid_entries = [
-            e for e in self._context.entries
-            if (now - e.timestamp) <= self.ttl_seconds
-        ]
-        new_entry = DialogueEntry(
-            room=room,
-            device_type=device_type,
-            device_ids=device_ids or [],
-            action=action,
-            device_name_hint=device_name_hint,
-            home_id=home_id,
-            timestamp=now,
-        )
-        valid_entries.append(new_entry)
+        key = self._resolve_key(session_key, home_id)
+        with self._lock:
+            # Dọn các phiên đã hết hạn để tránh phình RAM
+            expired_keys = [k for k, c in self._sessions.items() if k != "" and k != key and c.is_expired]
+            for ek in expired_keys:
+                self._sessions.pop(ek, None)
 
-        self._context = DialogueContext(
-            last_room=room,
-            last_device_type=device_type,
-            last_device_ids=device_ids or [],
-            last_action=action,
-            last_home_id=home_id,
-            last_device_name_hint=device_name_hint,
-            expires_at=now + self.ttl_seconds,
-            entries=valid_entries,
-        )
+            prev = self._sessions.get(key, DialogueContext())
+            valid_entries = [
+                e for e in prev.entries
+                if (now - e.timestamp) <= self.ttl_seconds
+            ]
+            new_entry = DialogueEntry(
+                room=room,
+                device_type=device_type,
+                device_ids=device_ids or [],
+                action=action,
+                device_name_hint=device_name_hint,
+                home_id=home_id,
+                timestamp=now,
+            )
+            valid_entries.append(new_entry)
+
+            self._sessions[key] = DialogueContext(
+                last_room=room,
+                last_device_type=device_type,
+                last_device_ids=device_ids or [],
+                last_action=action,
+                last_home_id=home_id,
+                last_device_name_hint=device_name_hint,
+                expires_at=now + self.ttl_seconds,
+                entries=valid_entries,
+            )
         logger.info(
-            "Dialogue context updated: room=%s, type=%s, hint=%s, devices=%s (TTL=%ds, total_entries=%d)",
-            room, device_type, device_name_hint, device_ids, self.ttl_seconds, len(valid_entries),
+            "Dialogue context updated [%s]: room=%s, type=%s, hint=%s, devices=%s (TTL=%ds, total_entries=%d)",
+            key or "default", room, device_type, device_name_hint, device_ids, self.ttl_seconds, len(valid_entries),
         )
 
-    def get_context(self) -> DialogueContext:
-        """Lấy context hiện tại.
+    def get_context(self, session_key: str = "", home_id: str = "") -> DialogueContext:
+        """Lấy context hiện tại theo phiên. Kiểm tra is_valid trước khi dùng."""
+        key = self._resolve_key(session_key, home_id)
+        with self._lock:
+            ctx = self._sessions.get(key)
+            if ctx is None or ctx.is_expired:
+                logger.debug("Dialogue context [%s] đã hết hạn hoặc chưa có.", key or "default")
+                return DialogueContext()
+            return ctx
 
-        Returns:
-            DialogueContext. Kiểm tra is_valid trước khi dùng.
-        """
-        if self._context.is_expired:
-            logger.debug("Dialogue context đã hết hạn.")
-            return DialogueContext()  # Trả context rỗng
-        return self._context
+    def clear(self, session_key: str = "", home_id: str = "") -> None:
+        """Xóa context thủ công và trạng thái chờ làm rõ của phiên hiện tại."""
+        key = self._resolve_key(session_key, home_id)
+        with self._lock:
+            self._sessions[key] = DialogueContext()
+            self._pending_clarifications.pop(key, None)
+        logger.debug("Dialogue context cleared [%s].", key or "default")
 
-    def clear(self) -> None:
-        """Xóa context thủ công (VD: khi có lỗi hoặc reset)."""
-        self._context = DialogueContext()
-        logger.debug("Dialogue context cleared.")
+    def set_pending_clarification(
+        self,
+        action: str,
+        device_type: str,
+        candidate_rooms: list[str],
+        parameters: dict[str, Any] | None = None,
+        device_name_hint: str = "",
+        raw_text: str = "",
+        home_id: str = "",
+        session_key: str = "",
+        ttl_seconds: int = 30,
+    ) -> None:
+        """Lưu trạng thái chờ người dùng trả lời làm rõ phòng/phạm vi cho lượt kế tiếp."""
+        key = self._resolve_key(session_key, home_id)
+        now = time.time()
+        with self._lock:
+            expired = [k for k, p in self._pending_clarifications.items() if p.is_expired]
+            for ek in expired:
+                self._pending_clarifications.pop(ek, None)
+            self._pending_clarifications[key] = PendingClarification(
+                action=action,
+                device_type=device_type,
+                parameters=dict(parameters or {}),
+                device_name_hint=device_name_hint,
+                candidate_rooms=list(candidate_rooms),
+                raw_text=raw_text,
+                home_id=home_id,
+                expires_at=now + ttl_seconds,
+            )
+        logger.info(
+            "Pending clarification saved [%s]: action=%s type=%s rooms=%s (TTL=%ds)",
+            key or "default", action, device_type, candidate_rooms, ttl_seconds,
+        )
+
+    def get_pending_clarification(self, session_key: str = "", home_id: str = "") -> PendingClarification | None:
+        """Lấy trạng thái chờ làm rõ hiện tại nếu chưa hết hạn."""
+        key = self._resolve_key(session_key, home_id)
+        with self._lock:
+            pending = self._pending_clarifications.get(key)
+            if pending is None:
+                return None
+            if pending.is_expired:
+                self._pending_clarifications.pop(key, None)
+                return None
+            return pending
+
+    def clear_pending_clarification(self, session_key: str = "", home_id: str = "") -> None:
+        """Xóa trạng thái chờ làm rõ của phiên hiện tại."""
+        key = self._resolve_key(session_key, home_id)
+        with self._lock:
+            self._pending_clarifications.pop(key, None)
 
     def fill_missing(
         self,
@@ -149,28 +237,10 @@ class DialogueState:
         home_id: str = "",
         action: str | None = None,
         device_name_hint: str = "",
+        session_key: str = "",
     ) -> tuple[str | None, str | None, str]:
-        """Bổ sung thông tin thiếu từ context trước đó.
-
-        Hỗ trợ giải quyết ngữ cảnh thông minh:
-        1. Nếu câu mới đã có device_type nhưng thiếu room (VD: "tắt đèn đi"):
-           Ưu tiên tìm trong các tương tác gần đây xem có phòng nào gắn với loại thiết bị này không.
-        2. Nếu câu mới thiếu cả room và device_type (VD: "tắt đi", "bật đi", "mở ra", "đóng lại"):
-           Dựa vào action để chọn thiết bị phù hợp gần nhất trong lịch sử tương tác.
-        3. Nếu câu mới đã có room nhưng thiếu device_type (VD: "tắt phòng khách đi"):
-           Tìm thiết bị gần nhất tại phòng đó hoặc thiết bị gần nhất nói chung.
-
-        Args:
-            room: room từ câu nói mới (None nếu thiếu)
-            device_type: device_type từ câu nói mới (None nếu thiếu)
-            home_id: home_id từ câu nói mới
-            action: hành động từ câu nói mới (nếu có, VD: "TURN_OFF", "TURN_ON", "OPEN", "CLOSE")
-            device_name_hint: gợi ý tên thiết bị từ câu mới (nếu có)
-
-        Returns:
-            (filled_room, filled_device_type, filled_home_id)
-        """
-        ctx = self.get_context()
+        """Bổ sung thông tin thiếu từ context trước đó (cô lập theo phiên home/user)."""
+        ctx = self.get_context(session_key=session_key, home_id=home_id)
         filled_room = room
         filled_device_type = device_type
         filled_home_id = home_id
@@ -267,9 +337,15 @@ class DialogueState:
 
         return filled_room, filled_device_type, filled_home_id
 
-    def get_hint_for(self, room: str | None, device_type: str | None) -> str:
-        """Lấy device_name_hint gần nhất phù hợp với room và device_type."""
-        ctx = self.get_context()
+    def get_hint_for(
+        self,
+        room: str | None,
+        device_type: str | None,
+        session_key: str = "",
+        home_id: str = "",
+    ) -> str:
+        """Lấy device_name_hint gần nhất phù hợp với room và device_type trong cùng phiên."""
+        ctx = self.get_context(session_key=session_key, home_id=home_id)
         if not ctx.is_valid:
             return ""
 

@@ -67,6 +67,10 @@ public class MqttDeviceCommandServiceImpl implements DeviceCommandService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private PlatformTransactionManager transactionManager;
 
+    /** Parameters forwarded in the compact gate/door payload (fingerprint management, face-unlock auto close). */
+    static final List<String> DOOR_PAYLOAD_PARAM_KEYS =
+            List.of("fingerprintId", "enrollmentId", "enabled", "autoCloseSeconds");
+
     @org.springframework.beans.factory.annotation.Value("${mqtt.topic.prefix:hesta/nodes}")
     private String topicPrefix;
 
@@ -501,6 +505,14 @@ public class MqttDeviceCommandServiceImpl implements DeviceCommandService {
                 // Keep payload compact so PubSubClient on ESP32 does not overflow its 128-byte buffer
                 payload.put("action", normalizedAction);
                 payload.put("commandId", commandId);
+                // Biometric door commands (fingerprint enrollment, face-unlock auto close) need a few scalar
+                // parameters; only these whitelisted keys are added so the payload stays compact.
+                for (String key : DOOR_PAYLOAD_PARAM_KEYS) {
+                    Object value = effectiveParams.get(key);
+                    if (value != null) {
+                        payload.put(key, value);
+                    }
+                }
             } else {
                 payload.put("commandId", commandId);
                 payload.put("deviceId", device != null ? device.getId().toString() : deviceId.toString());

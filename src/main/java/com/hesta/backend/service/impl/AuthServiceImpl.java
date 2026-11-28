@@ -2,6 +2,7 @@ package com.hesta.backend.service.impl;
 
 import com.hesta.backend.dto.request.GoogleLoginRequest;
 import com.hesta.backend.dto.request.LoginRequest;
+import com.hesta.backend.dto.request.RefreshTokenRequest;
 import com.hesta.backend.dto.request.RegisterRequest;
 import com.hesta.backend.dto.response.AuthResponse;
 import com.hesta.backend.dto.response.UserResponse;
@@ -346,6 +347,39 @@ public class AuthServiceImpl implements AuthService {
         // Đánh dấu OTP đã dùng
         latestOtp.setIsUsed(true);
         passwordResetOtpRepository.save(latestOtp);
+    }
+
+    /**
+     * Đổi refresh token (còn hạn, chưa thu hồi) lấy cặp access/refresh token mới. Refresh token cũ bị thu hồi ngay
+     * (rotation) nên mỗi refresh token chỉ dùng được một lần.
+     */
+    @Override
+    @Transactional
+    public AuthResponse refreshToken(RefreshTokenRequest request) {
+        String rawToken = request.getRefreshToken() == null ? "" : request.getRefreshToken().trim();
+        if (rawToken.isEmpty()) {
+            throw new AppException(ErrorCode.UNAUTHENTICATED);
+        }
+
+        RefreshToken stored = refreshTokenRepository.findByTokenHash(jwtTokenProvider.hashToken(rawToken))
+                .orElseThrow(() -> new AppException(ErrorCode.UNAUTHENTICATED));
+        if (stored.isRevoked() || stored.getExpiresAt() == null
+                || !stored.getExpiresAt().isAfter(OffsetDateTime.now())) {
+            throw new AppException(ErrorCode.UNAUTHENTICATED);
+        }
+
+        User user = stored.getUser();
+        if (user == null || user.getStatus() == AccountStatus.DISABLED) {
+            throw new AppException(ErrorCode.ACCOUNT_DISABLED);
+        }
+        if (user.getStatus() == AccountStatus.LOCKED && isLockStillActive(user)) {
+            throw new AppException(ErrorCode.ACCOUNT_LOCKED);
+        }
+
+        stored.setRevoked(true);
+        refreshTokenRepository.save(stored);
+
+        return issueTokensForUser(user, stored.getDeviceId(), stored.getDeviceType());
     }
 
     /** lockedUntil == null means an admin lock, which only an admin can lift. */
