@@ -183,10 +183,6 @@ public class EnergyAnalyticsServiceImpl implements EnergyAnalyticsService {
         Map<UUID, List<DeviceEnergyRollup>> rollupsByDevice = completedRollups.stream()
                 .collect(Collectors.groupingBy(DeviceEnergyRollup::getDeviceId));
 
-        List<DeviceStateHistory> allHistories = historyRepository.findByDeviceIdsAndChangedAtBetween(deviceIds, from, now);
-        Map<UUID, List<DeviceStateHistory>> historyByDevice = allHistories.stream()
-                .collect(Collectors.groupingBy(h -> h.getDevice().getId()));
-
         List<UUID> rollupDeviceIds = new ArrayList<>();
         List<UUID> rawDeviceIds = new ArrayList<>();
         for (Device device : devices) {
@@ -199,6 +195,19 @@ public class EnergyAnalyticsServiceImpl implements EnergyAnalyticsService {
         }
         Map<UUID, DeviceStateHistory> rawLastBefore = loadLatestBeforeMap(rawDeviceIds, from);
         Map<UUID, DeviceStateHistory> tailLastBefore = loadLatestBeforeMap(rollupDeviceIds, liveTailFrom);
+        List<DeviceStateHistory> histories = new ArrayList<>();
+        if (!rawDeviceIds.isEmpty()) {
+            histories.addAll(historyRepository.findByDeviceIdsAndChangedAtBetween(rawDeviceIds, from, now));
+        }
+        if (!rollupDeviceIds.isEmpty()) {
+            // Carry the last transition in the reporting period into the live hour.
+            tailLastBefore.values().stream()
+                    .filter(h -> !h.getChangedAt().isBefore(from))
+                    .forEach(histories::add);
+            histories.addAll(historyRepository.findByDeviceIdsAndChangedAtBetween(rollupDeviceIds, liveTailFrom, now));
+        }
+        Map<UUID, List<DeviceStateHistory>> historyByDevice = histories.stream()
+                .collect(Collectors.groupingBy(h -> h.getDevice().getId()));
 
         double totalHomeKwh = 0.0;
         double currentHourHomeKwh = 0.0;
