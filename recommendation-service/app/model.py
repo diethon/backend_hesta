@@ -354,11 +354,9 @@ class BehaviorModelManager:
                              'repeat_days': repeat_days, 'window': habit_window(cluster)}
                     confidence = home_model.probability(next_day_habit_features(actions, days, active_dates, habit))
                     engine, model_version = "ML", home_model.metadata.get("version", "unknown")
-                    basis = "theo mô hình học máy của nhà bạn"
                 else:
                     confidence = wilson_lower_bound(k, n, settings.WILSON_Z)
                     engine, model_version = "RULE_BASED", HABIT_ENGINE_VERSION
-                    basis = "ước lượng thận trọng từ số ngày lặp lại"
                 confidence = round(float(confidence), 4)
                 if confidence < conf_threshold:
                     continue
@@ -373,10 +371,9 @@ class BehaviorModelManager:
                 day_word = "ngày thường" if repeat_days == [1, 2, 3, 4, 5] else (
                     "ngày cuối tuần" if repeat_days == [6, 7] else "ngày")
                 verb = "bật" if act == "TURN_ON" else "tắt"
-                reason = (
-                    f"Bạn {verb} {dev_name}{detail} khoảng {hour:02d}:{minute:02d} vào {k}/{n} {day_word} gần đây "
-                    f"(lệch ±{int(cluster['circ_std_minutes'])} phút). Độ tin cậy {confidence * 100:.0f}% {basis}."
-                )
+                # Shown as is to end users (web and app): no spread, percentage or engine; those are in the fields.
+                reason = (f"Bạn thường {verb} {dev_name}{detail} khoảng {hour:02d}:{minute:02d}, "
+                          f"{k}/{n} {day_word} gần đây.")
                 proposals.append(RecommendationProposal(
                     deviceId=str(dev_id),
                     deviceName=dev_name,

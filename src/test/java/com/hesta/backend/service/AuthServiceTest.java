@@ -2,6 +2,7 @@ package com.hesta.backend.service;
 
 import com.hesta.backend.dto.request.GoogleLoginRequest;
 import com.hesta.backend.dto.request.LoginRequest;
+import com.hesta.backend.dto.request.RefreshTokenRequest;
 import com.hesta.backend.dto.request.RegisterRequest;
 import com.hesta.backend.dto.response.AuthResponse;
 import com.hesta.backend.dto.response.UserResponse;
@@ -190,6 +191,37 @@ class AuthServiceTest {
     }
 
     @Test
+    void login_AdminLockedAccount_RejectedEvenWithCorrectPassword() {
+        activeUser.setStatus(AccountStatus.LOCKED);
+        activeUser.setLockedUntil(null);
+        when(userRepository.findByEmail(loginRequest.getEmail())).thenReturn(Optional.of(activeUser));
+
+        AppException exception = assertThrows(AppException.class, () -> authService.login(loginRequest));
+
+        assertEquals(ErrorCode.ACCOUNT_LOCKED, exception.getErrorCode());
+        assertEquals(AccountStatus.LOCKED, activeUser.getStatus());
+        verify(userRepository, never()).save(any(User.class));
+    }
+
+    @Test
+    void login_ExpiredAutoLock_UnlocksOnCorrectPassword() {
+        activeUser.setStatus(AccountStatus.LOCKED);
+        activeUser.setLockedUntil(java.time.OffsetDateTime.now().minusMinutes(1));
+        when(userRepository.findByEmail(loginRequest.getEmail())).thenReturn(Optional.of(activeUser));
+        when(passwordEncoder.matches(loginRequest.getPassword(), activeUser.getPasswordHash())).thenReturn(true);
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(jwtTokenProvider.generateAccessToken(any(User.class))).thenReturn("mockJwtToken");
+        when(jwtTokenProvider.generateRefreshTokenString()).thenReturn("mockRefreshToken");
+        when(jwtTokenProvider.hashToken(anyString())).thenReturn("hashedRefreshToken");
+        when(jwtTokenProvider.getJwtExpirationInMs()).thenReturn(3600000L);
+        when(jwtTokenProvider.getRefreshTokenExpirationInMs()).thenReturn(604800000L);
+
+        authService.login(loginRequest);
+
+        assertEquals(AccountStatus.ACTIVE, activeUser.getStatus());
+    }
+
+    @Test
     void loginWithGoogle_NewUser_Success() {
         GoogleAuthService.GoogleUserInfo googleUserInfo = GoogleAuthService.GoogleUserInfo.builder()
                 .email("googleuser@example.com")
@@ -223,5 +255,72 @@ class AuthServiceTest {
         assertEquals("mockJwtToken", response.getAccessToken());
         assertEquals("googleuser@example.com", response.getUser().getEmail());
         verify(userPreferenceRepository, times(1)).save(any(UserPreference.class));
+    }
+
+    private RefreshToken storedRefreshToken(boolean revoked, OffsetDateTime expiresAt) {
+        return RefreshToken.builder()
+                .id(UUID.randomUUID())
+                .user(activeUser)
+                .deviceId("DEV-01")
+                .deviceType("MOBILE")
+                .tokenHash("hashedOldRefresh")
+                .isRevoked(revoked)
+                .expiresAt(expiresAt)
+                .build();
+    }
+
+    @Test
+    void refreshToken_Success_RotatesToken() {
+        RefreshToken stored = storedRefreshToken(false, OffsetDateTime.now().plusDays(1));
+        when(jwtTokenProvider.hashToken("oldRefresh")).thenReturn("hashedOldRefresh");
+        when(jwtTokenProvider.hashToken("newRefresh")).thenReturn("hashedNewRefresh");
+        when(refreshTokenRepository.findByTokenHash("hashedOldRefresh")).thenReturn(Optional.of(stored));
+        when(jwtTokenProvider.generateAccessToken(activeUser)).thenReturn("newAccess");
+        when(jwtTokenProvider.generateRefreshTokenString()).thenReturn("newRefresh");
+        when(jwtTokenProvider.getJwtExpirationInMs()).thenReturn(3600000L);
+        when(jwtTokenProvider.getRefreshTokenExpirationInMs()).thenReturn(604800000L);
+
+        AuthResponse response = authService.refreshToken(new RefreshTokenRequest("oldRefresh"));
+
+        assertEquals("newAccess", response.getAccessToken());
+        assertEquals("newRefresh", response.getRefreshToken());
+        assertTrue(stored.isRevoked());
+        verify(refreshTokenRepository, times(2)).save(any(RefreshToken.class));
+    }
+
+    @Test
+    void refreshToken_Revoked_ThrowsUnauthenticated() {
+        when(jwtTokenProvider.hashToken("oldRefresh")).thenReturn("hashedOldRefresh");
+        when(refreshTokenRepository.findByTokenHash("hashedOldRefresh"))
+                .thenReturn(Optional.of(storedRefreshToken(true, OffsetDateTime.now().plusDays(1))));
+
+        AppException exception = assertThrows(AppException.class,
+                () -> authService.refreshToken(new RefreshTokenRequest("oldRefresh")));
+
+        assertEquals(ErrorCode.UNAUTHENTICATED, exception.getErrorCode());
+        verify(jwtTokenProvider, never()).generateAccessToken(any(User.class));
+    }
+
+    @Test
+    void refreshToken_Expired_ThrowsUnauthenticated() {
+        when(jwtTokenProvider.hashToken("oldRefresh")).thenReturn("hashedOldRefresh");
+        when(refreshTokenRepository.findByTokenHash("hashedOldRefresh"))
+                .thenReturn(Optional.of(storedRefreshToken(false, OffsetDateTime.now().minusMinutes(1))));
+
+        AppException exception = assertThrows(AppException.class,
+                () -> authService.refreshToken(new RefreshTokenRequest("oldRefresh")));
+
+        assertEquals(ErrorCode.UNAUTHENTICATED, exception.getErrorCode());
+    }
+
+    @Test
+    void refreshToken_Unknown_ThrowsUnauthenticated() {
+        when(jwtTokenProvider.hashToken("unknown")).thenReturn("hashedUnknown");
+        when(refreshTokenRepository.findByTokenHash("hashedUnknown")).thenReturn(Optional.empty());
+
+        AppException exception = assertThrows(AppException.class,
+                () -> authService.refreshToken(new RefreshTokenRequest("unknown")));
+
+        assertEquals(ErrorCode.UNAUTHENTICATED, exception.getErrorCode());
     }
 }

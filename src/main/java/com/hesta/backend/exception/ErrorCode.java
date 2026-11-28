@@ -141,6 +141,7 @@ public enum ErrorCode {
     FEATURE_DISABLED(1062, "Chưa bật quyền tùy chỉnh", HttpStatus.CONFLICT),
     MEMBER_ALREADY_EXISTS(1063, "Người dùng này đã là thành viên của ngôi nhà", HttpStatus.CONFLICT),
     INVITATION_ALREADY_EXISTS(1064, "Đã có lời mời đang chờ xử lý cho email này", HttpStatus.CONFLICT),
+    CANNOT_LOCK_SELF(1065, "Bạn không thể tự khóa hoặc vô hiệu hóa tài khoản của chính mình", HttpStatus.BAD_REQUEST),
 
     // Anomaly detection & management
     ANOMALY_NOT_FOUND(1700, "Bất thường không tồn tại hoặc không thuộc ngôi nhà", HttpStatus.NOT_FOUND),
@@ -176,7 +177,23 @@ public enum ErrorCode {
     AI_SERVICE_DISABLED(1745, "Tính năng AI hiện đang tắt trên hệ thống", HttpStatus.SERVICE_UNAVAILABLE),
     AI_SERVICE_UNAVAILABLE(1746, "Dịch vụ AI tạm thời không phản hồi, vui lòng thử lại sau", HttpStatus.BAD_GATEWAY),
     AI_SERVICE_RATE_LIMITED(1747, "Dịch vụ AI đang quá tải, vui lòng thử lại sau ít phút", HttpStatus.TOO_MANY_REQUESTS),
-    AI_SERVICE_SAFETY_BLOCKED(1748, "Nội dung bị bộ lọc an toàn của dịch vụ AI từ chối", HttpStatus.UNPROCESSABLE_ENTITY);
+    AI_SERVICE_SAFETY_BLOCKED(1748, "Nội dung bị bộ lọc an toàn của dịch vụ AI từ chối", HttpStatus.UNPROCESSABLE_ENTITY),
+
+    // Gesture AI shortcuts
+    GESTURE_SHORTCUT_INVALID(1800, "Phím tắt cử chỉ không hợp lệ", HttpStatus.BAD_REQUEST),
+
+    // Biometric access (fingerprint + Face AI)
+    BIOMETRIC_DOOR_INVALID(1900, "Thiết bị không phải cửa thuộc ngôi nhà này", HttpStatus.BAD_REQUEST),
+    BIOMETRIC_MEMBER_INVALID(1901, "Người dùng không phải thành viên của ngôi nhà", HttpStatus.BAD_REQUEST),
+    FINGERPRINT_NOT_FOUND(1902, "Không tìm thấy vân tay", HttpStatus.NOT_FOUND),
+    FINGERPRINT_ENROLL_BUSY(1903, "Cảm biến đang đăng ký một vân tay khác, vui lòng chờ hoặc hủy phiên trước", HttpStatus.CONFLICT),
+    FINGERPRINT_SLOTS_FULL(1904, "Bộ nhớ vân tay của cảm biến đã đầy", HttpStatus.CONFLICT),
+    FINGERPRINT_NOT_ENROLLING(1905, "Vân tay không ở trạng thái đang đăng ký", HttpStatus.CONFLICT),
+    FACE_PROFILE_NOT_FOUND(1910, "Không tìm thấy hồ sơ khuôn mặt", HttpStatus.NOT_FOUND),
+    FACE_SAMPLE_INVALID(1911, "Video khuôn mặt không hợp lệ (chỉ nhận video, tối đa 20MB)", HttpStatus.BAD_REQUEST),
+    FACE_SAMPLE_MISSING(1912, "Hồ sơ khuôn mặt chưa có video mẫu", HttpStatus.NOT_FOUND),
+    FACE_SAMPLE_STORAGE_FAILED(1913, "Không lưu được video khuôn mặt", HttpStatus.INTERNAL_SERVER_ERROR),
+    BIOMETRIC_NAME_REQUIRED(1914, "Vui lòng nhập tên người", HttpStatus.BAD_REQUEST);
 
 
     private final int code;

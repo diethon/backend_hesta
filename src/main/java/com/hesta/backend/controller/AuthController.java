@@ -2,6 +2,7 @@ package com.hesta.backend.controller;
 
 import com.hesta.backend.dto.request.GoogleLoginRequest;
 import com.hesta.backend.dto.request.LoginRequest;
+import com.hesta.backend.dto.request.RefreshTokenRequest;
 import com.hesta.backend.dto.request.RegisterRequest;
 import com.hesta.backend.dto.response.ApiResponse;
 import com.hesta.backend.dto.response.AuthResponse;
@@ -43,6 +44,19 @@ public class AuthController {
         ApiResponse<AuthResponse> apiResponse = ApiResponse.<AuthResponse>builder()
                 .code(1000)
                 .message("Đăng nhập thành công")
+                .result(authResponse)
+                .build();
+
+        return ResponseEntity.ok(apiResponse);
+    }
+
+    @PostMapping("/refresh")
+    public ResponseEntity<ApiResponse<AuthResponse>> refreshToken(@Valid @RequestBody RefreshTokenRequest request) {
+        AuthResponse authResponse = authService.refreshToken(request);
+
+        ApiResponse<AuthResponse> apiResponse = ApiResponse.<AuthResponse>builder()
+                .code(1000)
+                .message("Làm mới phiên đăng nhập thành công")
                 .result(authResponse)
                 .build();
 
