@@ -35,8 +35,6 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class RecommendationScheduler {
 
-    private static final UUID SYSTEM_RETRAIN_CLAIM_ID = UUID.fromString("00000000-0000-0000-0000-000000000001");
-
     private final HomeRepository homeRepository;
     private final HomeMemberRepository homeMemberRepository;
     private final RecommendationService recommendationService;
@@ -60,7 +58,8 @@ public class RecommendationScheduler {
     @Value("${hesta.recommendation.auto-retrain.enabled:true}")
     private boolean autoRetrainEnabled;
 
-    @Value("${hesta.recommendation.auto-retrain.min-new-events:100}")
+    // Device actions of one home in the last 7 days (was every event of every home, so it always passed).
+    @Value("${hesta.recommendation.auto-retrain.min-new-events:20}")
     private int minNewEvents;
 
     /**
@@ -76,24 +75,21 @@ public class RecommendationScheduler {
 
         // Claims are taken per home, so with the ML service down a home would lose today's run;
         // skip instead and let the next hourly run (cron 2-5h) retry.
-        MlModelStatusResponse ml = mlServiceClient.getModelStatus(null);
-        if (ml != null && "UNAVAILABLE".equals(ml.getStatus())) {
+        if (mlUnavailable()) {
             log.warn("ML service unavailable, recommendation generation postponed to the next run");
             return;
         }
 
         log.info("Starting background scheduled recommendation generation...");
         LocalDate today = LocalDate.now(java.time.ZoneId.of(zoneName));
-        org.springframework.data.domain.Pageable pageable = org.springframework.data.domain.PageRequest.of(0, 50);
-        while (true) {
-            org.springframework.data.domain.Page<Home> page = homeRepository.findAll(pageable);
-            for (Home home : page.getContent()) {
+        forEachHome(home -> {
             if (!claim("REC_GENERATE", home.getId(), today)) {
                 log.debug("Recommendation generation for home {} already claimed by another node today", home.getId());
-                continue;
+                return;
             }
 
             try {
+                trainIfNoModel(home);
                 OffsetDateTime to = OffsetDateTime.now();
                 OffsetDateTime from = to.minusDays(lookbackDays);
                 List<RecommendationResponse> created = recommendationService.generateForSystem(home.getId(), from, to);
@@ -107,11 +103,21 @@ public class RecommendationScheduler {
             } catch (Exception ex) {
                 log.error("Failed to generate recommendations for home {}", home.getId(), ex);
             }
-            }
-            if (!page.hasNext()) break;
-            pageable = page.nextPageable();
-        }
+        });
         log.info("Background scheduled recommendation generation completed.");
+    }
+
+    /**
+     * A home without a model gets one the night its data becomes enough, instead of waiting for the weekly
+     * retrain. A home that is still short of data is rejected by the ML service before any model is built.
+     */
+    private void trainIfNoModel(Home home) {
+        MlModelStatusResponse current = mlServiceClient.getModelStatus(home.getId());
+        if (current == null || !"COLD_START".equals(current.getStatus())) return;
+        MlModelStatusResponse trained = mlServiceClient.triggerRetraining(home.getId());
+        if (trained != null && "READY".equals(trained.getStatus())) {
+            log.info("First habit model {} trained for home [{}]", trained.getVersion(), home.getName());
+        }
     }
 
     /**
@@ -125,31 +131,46 @@ public class RecommendationScheduler {
             return;
         }
 
-        LocalDate today = LocalDate.now(java.time.ZoneId.of(zoneName));
-        if (!claim("REC_RETRAIN", SYSTEM_RETRAIN_CLAIM_ID, today)) {
-            log.debug("Auto-retraining task for today already claimed by another node");
+        // Same reason as generation: a claimed home would otherwise lose a whole week.
+        if (mlUnavailable()) {
+            log.warn("ML service unavailable, weekly retraining skipped");
             return;
         }
 
         log.info("Evaluating auto-retraining criteria for ML habit models...");
-        try {
-            OffsetDateTime oneWeekAgo = OffsetDateTime.now().minusDays(7);
-            long newEventsCount = behaviorEventRepository.countByOccurredAtAfter(oneWeekAgo);
-
-            if (newEventsCount < minNewEvents) {
-                log.info("Skipping ML auto-retraining: only {} events recorded in the last 7 days (minimum required: {})",
-                        newEventsCount, minNewEvents);
-                return;
+        LocalDate today = LocalDate.now(java.time.ZoneId.of(zoneName));
+        OffsetDateTime oneWeekAgo = OffsetDateTime.now().minusDays(7);
+        // One home per request: training every home in a single call outgrows the ML timeout.
+        forEachHome(home -> {
+            if (!claim("REC_RETRAIN", home.getId(), today)) return;
+            try {
+                long newActions = behaviorEventRepository.countByHomeIdAndEventTypeAndOccurredAtAfter(
+                        home.getId(), "DEVICE_ACTION", oneWeekAgo);
+                if (newActions < minNewEvents) {
+                    log.debug("Skipping retraining of home {}: {} device actions in 7 days (minimum {})",
+                            home.getId(), newActions, minNewEvents);
+                    return;
+                }
+                MlModelStatusResponse status = mlServiceClient.triggerRetraining(home.getId());
+                log.info("Retrained home [{}]: status {}, version {}", home.getName(), status.getStatus(), status.getVersion());
+            } catch (Exception ex) {
+                log.error("Auto-retraining failed for home {}", home.getId(), ex);
             }
+        });
+    }
 
-            log.info("Criteria satisfied ({} events >= {} required). Triggering ML model retraining...",
-                    newEventsCount, minNewEvents);
-            MlModelStatusResponse status = mlServiceClient.triggerRetraining(null);
-            log.info("ML Auto-retraining finished. Status: {}, Version: {}, Accuracy: {}, Metrics: {}",
-                    status.getStatus(), status.getVersion(), status.getAccuracy(), status.getMetrics());
+    private boolean mlUnavailable() {
+        MlModelStatusResponse ml = mlServiceClient.getModelStatus(null);
+        return ml != null && "UNAVAILABLE".equals(ml.getStatus());
+    }
 
-        } catch (Exception ex) {
-            log.error("Auto-retraining execution encountered an error", ex);
+    private void forEachHome(java.util.function.Consumer<Home> work) {
+        org.springframework.data.domain.Pageable pageable = org.springframework.data.domain.PageRequest.of(0, 50);
+        while (true) {
+            org.springframework.data.domain.Page<Home> page = homeRepository.findAll(pageable);
+            page.getContent().forEach(work);
+            if (!page.hasNext()) break;
+            pageable = page.nextPageable();
         }
     }
 

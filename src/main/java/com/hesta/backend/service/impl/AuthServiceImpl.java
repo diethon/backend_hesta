@@ -128,7 +128,7 @@ public class AuthServiceImpl implements AuthService {
 
         boolean wasLocked = user.getStatus() == AccountStatus.LOCKED;
         if (wasLocked) {
-            if (user.getLockedUntil() != null && OffsetDateTime.now().isBefore(user.getLockedUntil())) {
+            if (isLockStillActive(user)) {
                 throw new AppException(ErrorCode.ACCOUNT_LOCKED);
             }
             user.setStatus(AccountStatus.ACTIVE);
@@ -184,7 +184,7 @@ public class AuthServiceImpl implements AuthService {
 
             boolean wasLocked = user.getStatus() == AccountStatus.LOCKED;
             if (wasLocked) {
-                if (user.getLockedUntil() != null && OffsetDateTime.now().isBefore(user.getLockedUntil())) {
+                if (isLockStillActive(user)) {
                     throw new AppException(ErrorCode.ACCOUNT_LOCKED);
                 }
                 user.setStatus(AccountStatus.ACTIVE);
@@ -334,11 +334,11 @@ public class AuthServiceImpl implements AuthService {
         // Đổi mật khẩu
         user.setPasswordHash(passwordEncoder.encode(request.getNewPassword()));
         
-        // Reset khóa tài khoản (nếu có)
+        // Chỉ gỡ khóa tạm do đăng nhập sai; khóa bởi admin (lockedUntil == null) giữ nguyên
         user.setFailedLoginAttempts((short) 0);
-        user.setLockedUntil(null);
-        if (user.getStatus() == AccountStatus.LOCKED) {
+        if (user.getStatus() == AccountStatus.LOCKED && user.getLockedUntil() != null) {
             user.setStatus(AccountStatus.ACTIVE);
+            user.setLockedUntil(null);
         }
         userRepository.save(user);
         evictAuthCache(user.getId());
@@ -346,6 +346,11 @@ public class AuthServiceImpl implements AuthService {
         // Đánh dấu OTP đã dùng
         latestOtp.setIsUsed(true);
         passwordResetOtpRepository.save(latestOtp);
+    }
+
+    /** lockedUntil == null means an admin lock, which only an admin can lift. */
+    private boolean isLockStillActive(User user) {
+        return user.getLockedUntil() == null || OffsetDateTime.now().isBefore(user.getLockedUntil());
     }
 
     private AuthResponse issueTokensForUser(User user, String reqDeviceId, String reqDeviceType) {

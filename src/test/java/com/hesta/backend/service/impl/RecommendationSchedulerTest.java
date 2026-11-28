@@ -109,26 +109,67 @@ class RecommendationSchedulerTest {
     }
 
     @Test
-    void autoRetrainSkipsWhenInsufficientNewEvents() {
-        when(jdbcTemplate.update(anyString(), eq("REC_RETRAIN"), any(UUID.class), eq(LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh"))))).thenReturn(1);
-        when(behaviorEventRepository.countByOccurredAtAfter(any(OffsetDateTime.class))).thenReturn(45L);
+    void autoGenerateTrainsHomeWithoutModelBeforeGenerating() {
+        when(homeRepository.findAll(any(org.springframework.data.domain.Pageable.class))).thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(home)));
+        when(jdbcTemplate.update(anyString(), eq("REC_GENERATE"), eq(homeId), any(LocalDate.class))).thenReturn(1);
+        when(mlServiceClient.getModelStatus(null)).thenReturn(MlModelStatusResponse.builder().status("READY").build());
+        when(mlServiceClient.getModelStatus(homeId)).thenReturn(MlModelStatusResponse.builder().status("COLD_START").build());
+        when(mlServiceClient.triggerRetraining(homeId)).thenReturn(MlModelStatusResponse.builder().status("READY").version("rf-v1").build());
+        when(recommendationService.generateForSystem(eq(homeId), any(OffsetDateTime.class), any(OffsetDateTime.class))).thenReturn(List.of());
 
-        scheduler.runAutoRetrain();
+        scheduler.runAutoGenerate();
 
-        verify(behaviorEventRepository).countByOccurredAtAfter(any(OffsetDateTime.class));
-        verifyNoInteractions(mlServiceClient);
+        // Train first, so tonight's recommendations already use the new model.
+        var order = inOrder(mlServiceClient, recommendationService);
+        order.verify(mlServiceClient).triggerRetraining(homeId);
+        order.verify(recommendationService).generateForSystem(eq(homeId), any(OffsetDateTime.class), any(OffsetDateTime.class));
     }
 
     @Test
-    void autoRetrainTriggersWhenCriteriaMet() {
-        when(jdbcTemplate.update(anyString(), eq("REC_RETRAIN"), any(UUID.class), eq(LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh"))))).thenReturn(1);
-        when(behaviorEventRepository.countByOccurredAtAfter(any(OffsetDateTime.class))).thenReturn(150L);
-        when(mlServiceClient.triggerRetraining(isNull())).thenReturn(
+    void autoGenerateLeavesExistingModelToWeeklyRetrain() {
+        when(homeRepository.findAll(any(org.springframework.data.domain.Pageable.class))).thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(home)));
+        when(jdbcTemplate.update(anyString(), eq("REC_GENERATE"), eq(homeId), any(LocalDate.class))).thenReturn(1);
+        when(mlServiceClient.getModelStatus(null)).thenReturn(MlModelStatusResponse.builder().status("READY").build());
+        when(mlServiceClient.getModelStatus(homeId)).thenReturn(MlModelStatusResponse.builder().status("READY").build());
+        when(recommendationService.generateForSystem(eq(homeId), any(OffsetDateTime.class), any(OffsetDateTime.class))).thenReturn(List.of());
+
+        scheduler.runAutoGenerate();
+
+        verify(mlServiceClient, never()).triggerRetraining(any());
+    }
+
+    @Test
+    void autoRetrainSkipsHomeWithFewNewDeviceActions() {
+        when(homeRepository.findAll(any(org.springframework.data.domain.Pageable.class))).thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(home)));
+        when(jdbcTemplate.update(anyString(), eq("REC_RETRAIN"), eq(homeId), any(LocalDate.class))).thenReturn(1);
+        when(behaviorEventRepository.countByHomeIdAndEventTypeAndOccurredAtAfter(eq(homeId), eq("DEVICE_ACTION"), any(OffsetDateTime.class))).thenReturn(45L);
+
+        scheduler.runAutoRetrain();
+
+        verify(mlServiceClient, never()).triggerRetraining(any());
+    }
+
+    @Test
+    void autoRetrainTrainsEachHomeSeparately() {
+        when(homeRepository.findAll(any(org.springframework.data.domain.Pageable.class))).thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(home)));
+        when(jdbcTemplate.update(anyString(), eq("REC_RETRAIN"), eq(homeId), any(LocalDate.class))).thenReturn(1);
+        when(behaviorEventRepository.countByHomeIdAndEventTypeAndOccurredAtAfter(eq(homeId), eq("DEVICE_ACTION"), any(OffsetDateTime.class))).thenReturn(150L);
+        when(mlServiceClient.triggerRetraining(homeId)).thenReturn(
                 MlModelStatusResponse.builder().status("READY").version("rf-v2").accuracy(0.92).build()
         );
 
         scheduler.runAutoRetrain();
 
-        verify(mlServiceClient).triggerRetraining(isNull());
+        verify(mlServiceClient).triggerRetraining(homeId);
+        verify(mlServiceClient, never()).triggerRetraining(isNull());
+    }
+
+    @Test
+    void autoRetrainTakesNoClaimWhileMlServiceIsDown() {
+        when(mlServiceClient.getModelStatus(null)).thenReturn(MlModelStatusResponse.builder().status("UNAVAILABLE").build());
+
+        scheduler.runAutoRetrain();
+
+        verifyNoInteractions(jdbcTemplate, homeRepository, behaviorEventRepository);
     }
 }

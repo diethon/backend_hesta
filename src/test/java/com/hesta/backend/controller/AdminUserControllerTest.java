@@ -188,7 +188,7 @@ class AdminUserControllerTest {
                 .status(AccountStatus.LOCKED)
                 .build();
 
-        when(adminUserService.updateUserStatus(eq(targetId), eq(AccountStatus.LOCKED))).thenReturn(response);
+        when(adminUserService.updateUserStatus(eq(targetId), eq(AccountStatus.LOCKED), eq(adminId))).thenReturn(response);
 
         mockMvc.perform(patch("/api/v1/admin/users/" + targetId + "/status")
                         .with(authentication(adminAuth))

@@ -177,14 +177,19 @@ public class AdminUserServiceImpl implements AdminUserService {
 
     @Override
     @Transactional
-    public AdminUserResponse updateUserStatus(UUID id, AccountStatus status) {
+    public AdminUserResponse updateUserStatus(UUID id, AccountStatus status, UUID actorId) {
+        if (id.equals(actorId) && status != AccountStatus.ACTIVE) {
+            throw new AppException(ErrorCode.CANNOT_LOCK_SELF);
+        }
+
         User user = userRepository.findById(id)
                 .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
 
         user.setStatus(status);
+        // Admin lock is indefinite: clear any auto-lock expiry so it cannot lapse on its own
+        user.setLockedUntil(null);
         if (status == AccountStatus.ACTIVE) {
             user.setFailedLoginAttempts((short) 0);
-            user.setLockedUntil(null);
         }
 
         User updated = userRepository.save(user);
