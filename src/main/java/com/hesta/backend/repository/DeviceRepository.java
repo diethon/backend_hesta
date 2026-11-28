@@ -107,6 +107,15 @@ public interface DeviceRepository extends JpaRepository<Device, UUID> {
 
     long countByStatus(com.hesta.backend.enums.DeviceStatus status);
 
+    @Query("""
+        SELECT d FROM Device d
+        LEFT JOIN FETCH d.catalog
+        LEFT JOIN FETCH d.node
+        WHERE d.status = :status AND d.isDeleted = false
+        ORDER BY d.createdAt DESC
+    """)
+    List<Device> findAllByStatusWithCatalogAndNode(@Param("status") com.hesta.backend.enums.DeviceStatus status);
+
     long countByCatalogId(UUID catalogId);
 
     long countByCatalogIdAndStatus(UUID catalogId, com.hesta.backend.enums.DeviceStatus status);
@@ -120,6 +129,9 @@ public interface DeviceRepository extends JpaRepository<Device, UUID> {
 
     @Query("SELECT d.deviceType, COUNT(d) FROM Device d GROUP BY d.deviceType")
     List<Object[]> countGroupedByDeviceType();
+
+    @Query("SELECT d.node.id, d.deviceType, COUNT(d) FROM Device d WHERE d.isDeleted = false AND d.node IS NOT NULL GROUP BY d.node.id, d.deviceType")
+    List<Object[]> countAttachedDevicesByNodeAndType();
 
     @Query("""
         SELECT d FROM Device d

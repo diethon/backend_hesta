@@ -2,6 +2,8 @@ package com.hesta.backend.service.impl;
 
 
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.hesta.backend.cache.HestaCacheService;
 import com.hesta.backend.dto.command.DeviceStateChangedEvent;
 
 import com.hesta.backend.dto.request.DeviceUpdateRequest;
@@ -107,7 +109,20 @@ public class DeviceServiceImpl implements DeviceService {
     private com.hesta.backend.service.EnergyAnalyticsService energyAnalyticsService;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.hesta.backend.repository.EdgeNodeRepository edgeNodeRepository;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private HestaCacheService cacheService;
 
+    void setCacheService(HestaCacheService cacheService) {
+        this.cacheService = cacheService;
+    }
+
+    private static final String HOME_DEVICES_NAMESPACE = "devices:home";
+    private static final String HOME_ACTIVITY_NAMESPACE = "home:activity";
+    private static final String ROOMS_HOME_NAMESPACE = "rooms:home";
+    private static final Duration HOME_DEVICES_CACHE_TTL = Duration.ofSeconds(20);
+    private static final Duration HOME_ACTIVITY_CACHE_TTL = Duration.ofSeconds(15);
+
+    private static final String HISTORY_CACHE_NAMESPACE = "device:history";
     private static final long HISTORY_CACHE_TTL_MILLIS = 15_000L;
     private final Map<UUID, CacheEntry<List<com.hesta.backend.dto.response.DeviceStateHistoryResponse>>> historyCache = new ConcurrentHashMap<>();
 
@@ -122,6 +137,8 @@ public class DeviceServiceImpl implements DeviceService {
     private static final long PHYSICAL_SWITCH_GRACE_MS = 15_000;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.hesta.backend.service.BehaviorEventRecorder behaviorEventRecorder;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.hesta.backend.repository.SensorReadingRepository sensorReadingRepository;
 
     private void checkHomeAccess(UUID userId, UUID homeId) {
 
@@ -167,9 +184,28 @@ public class DeviceServiceImpl implements DeviceService {
 
         checkHomeAccess(userId, homeId);
         MemberAccessContext ctx = homeAuthorizationService.loadAccessContext(homeId, userId);
+        String scopeKey = (ctx == null || ctx.isOwner() || ctx.scope() != AccessScope.CUSTOM)
+                ? "ALL"
+                : ("USER:" + (userId != null ? userId.toString() : "anon"));
+        String cacheKey = homeId + ":" + scopeKey;
+
+        if (cacheService != null && cacheService.isReadThroughCacheEnabled()) {
+            java.util.Optional<List<DeviceResponse>> cached = cacheService.get(
+                    HOME_DEVICES_NAMESPACE,
+                    cacheKey,
+                    new TypeReference<List<DeviceResponse>>() {}
+            );
+            if (cached.isPresent()) {
+                return cached.get();
+            }
+        }
+
         List<Device> deviceList = deviceRepository.findByHomeIdWithRoomAndNode(homeId);
 
         if (deviceList.isEmpty()) {
+            if (cacheService != null && cacheService.isReadThroughCacheEnabled()) {
+                cacheService.put(HOME_DEVICES_NAMESPACE, cacheKey, Collections.emptyList(), HOME_DEVICES_CACHE_TTL);
+            }
             return Collections.emptyList();
         }
 
@@ -185,6 +221,9 @@ public class DeviceServiceImpl implements DeviceService {
                 .collect(Collectors.toList());
 
         if (visibleDevices.isEmpty()) {
+            if (cacheService != null && cacheService.isReadThroughCacheEnabled()) {
+                cacheService.put(HOME_DEVICES_NAMESPACE, cacheKey, Collections.emptyList(), HOME_DEVICES_CACHE_TTL);
+            }
             return Collections.emptyList();
 
         }
@@ -197,7 +236,7 @@ public class DeviceServiceImpl implements DeviceService {
                 : Collections.emptyMap();
         Set<UUID> favorites = favoriteDeviceIds(userId);
 
-        return visibleDevices.stream().map(device -> {
+        List<DeviceResponse> responses = visibleDevices.stream().map(device -> {
             DeviceResponse res = DeviceResponse.fromEntity(device);
 
             if (res != null) {
@@ -215,6 +254,12 @@ public class DeviceServiceImpl implements DeviceService {
             return res;
 
         }).collect(Collectors.toList());
+
+        hydrateLatestSensorReadings(responses);
+        if (cacheService != null && cacheService.isReadThroughCacheEnabled()) {
+            cacheService.put(HOME_DEVICES_NAMESPACE, cacheKey, responses, HOME_DEVICES_CACHE_TTL);
+        }
+        return responses;
 
     }
 
@@ -234,7 +279,7 @@ public class DeviceServiceImpl implements DeviceService {
         MemberAccessContext ctx = homeAuthorizationService.loadAccessContext(homeId, userId);
         Set<UUID> favorites = favoriteDeviceIds(userId);
 
-        return deviceRepository.findByRoomId(roomId).stream()
+        List<DeviceResponse> responses = deviceRepository.findByRoomId(roomId).stream()
                 .filter(d -> !d.isDeleted())
                 .filter(d -> {
                     if (ctx != null && !ctx.isOwner() && ctx.scope() == AccessScope.CUSTOM) {
@@ -253,6 +298,9 @@ public class DeviceServiceImpl implements DeviceService {
                     return res;
                 })
                 .collect(Collectors.toList());
+
+        hydrateLatestSensorReadings(responses);
+        return responses;
 
     }
 
@@ -306,15 +354,96 @@ public class DeviceServiceImpl implements DeviceService {
         if (res != null) {
             AccessLevel level = (ctx != null) ? homeAuthorizationService.effectiveLevel(ctx, device) : null;
             res.setAccessLevel(level != null ? level : AccessLevel.CONTROL);
-            res.setIsFavorite(userFavoriteDeviceRepository.existsByUserIdAndDeviceId(userId, deviceId));
+            res.setIsFavorite(userFavoriteDeviceRepository != null
+                    && userFavoriteDeviceRepository.existsByUserIdAndDeviceId(userId, deviceId));
+            hydrateLatestSensorReadings(List.of(res));
         }
         return res;
     }
 
     /** Thiết bị mà người dùng này đã ghim vào mục yêu thích (riêng từng người). */
     private Set<UUID> favoriteDeviceIds(UUID userId) {
+        if (userFavoriteDeviceRepository == null) {
+            return Collections.emptySet();
+        }
         Set<UUID> ids = userFavoriteDeviceRepository.findDeviceIdsByUserId(userId);
         return ids != null ? ids : Collections.emptySet();
+    }
+
+    private void hydrateLatestSensorReadings(List<DeviceResponse> responses) {
+        if (sensorReadingRepository == null || responses == null || responses.isEmpty()) {
+            return;
+        }
+        List<UUID> ids = responses.stream()
+                .filter(java.util.Objects::nonNull)
+                .map(DeviceResponse::getId)
+                .filter(java.util.Objects::nonNull)
+                .distinct()
+                .toList();
+        if (ids.isEmpty()) {
+            return;
+        }
+        List<com.hesta.backend.entity.SensorReading> latestReadings = sensorReadingRepository.findLatestByDeviceIds(ids);
+        if (latestReadings == null || latestReadings.isEmpty()) {
+            return;
+        }
+        Map<UUID, List<com.hesta.backend.entity.SensorReading>> byDevice = latestReadings.stream()
+                .filter(r -> r.getDevice() != null && r.getDevice().getId() != null)
+                .collect(Collectors.groupingBy(r -> r.getDevice().getId()));
+
+        for (DeviceResponse res : responses) {
+            if (res == null || res.getId() == null) continue;
+            List<com.hesta.backend.entity.SensorReading> readings = byDevice.get(res.getId());
+            if (readings == null || readings.isEmpty()) continue;
+
+            Map<String, Object> merged = res.getCurrentState() != null
+                    ? new HashMap<>(res.getCurrentState())
+                    : new HashMap<>();
+            OffsetDateTime newestAt = res.getLastSeen();
+
+            for (com.hesta.backend.entity.SensorReading reading : readings) {
+                if (reading.getMetricType() == null || reading.getValue() == null) continue;
+                java.math.BigDecimal bd = reading.getValue().stripTrailingZeros();
+                Number numVal = bd.scale() <= 0 ? bd.longValue() : bd.doubleValue();
+                String metric = reading.getMetricType().trim();
+                String metricLower = metric.toLowerCase(java.util.Locale.ROOT);
+                boolean isNewer = reading.getRecordedAt() != null
+                        && (newestAt == null || reading.getRecordedAt().isAfter(newestAt));
+
+                if (!merged.containsKey(metric) || isNewer) {
+                    merged.put(metric, numVal);
+                }
+                if ("temp".equals(metricLower) || "temperature".equals(metricLower)) {
+                    if (!merged.containsKey("temperature") || isNewer) merged.put("temperature", numVal);
+                } else if ("hum".equals(metricLower) || "humid".equals(metricLower) || "humidity".equals(metricLower)) {
+                    if (!merged.containsKey("humidity") || isNewer) merged.put("humidity", numVal);
+                } else if ("light".equals(metricLower) || "light_sensor".equals(metricLower) || "lux".equals(metricLower) || "illuminance".equals(metricLower)) {
+                    if (!merged.containsKey("lux") || isNewer) merged.put("lux", numVal);
+                    if (("light".equals(metricLower) || "light_sensor".equals(metricLower)) && (!merged.containsKey("LIGHT_SENSOR") || isNewer)) {
+                        merged.put("LIGHT_SENSOR", numVal);
+                    }
+                } else if ("motion".equals(metricLower) || "motion_sensor".equals(metricLower)) {
+                    boolean detected = numVal.doubleValue() > 0;
+                    if (!merged.containsKey("motion") || isNewer) merged.put("motion", detected);
+                } else if ("smoke".equals(metricLower) || "smoke_sensor".equals(metricLower)) {
+                    if (!merged.containsKey("smoke") || isNewer) merged.put("smoke", numVal);
+                } else if ("gas".equals(metricLower) || "gas_ppm".equals(metricLower)) {
+                    if (!merged.containsKey("gas") || isNewer) merged.put("gas", numVal);
+                    if (!merged.containsKey("gas_ppm") || isNewer) merged.put("gas_ppm", numVal);
+                } else if ("flame".equals(metricLower) || "flame_sensor".equals(metricLower) || "fire".equals(metricLower)) {
+                    boolean detected = numVal.doubleValue() > 0;
+                    if (!merged.containsKey("flame") || isNewer) merged.put("flame", detected);
+                }
+
+                if (reading.getRecordedAt() != null && (newestAt == null || reading.getRecordedAt().isAfter(newestAt))) {
+                    newestAt = reading.getRecordedAt();
+                }
+            }
+            res.setCurrentState(merged);
+            if (newestAt != null) {
+                res.setLastSeen(newestAt);
+            }
+        }
     }
 
 
@@ -545,7 +674,7 @@ public class DeviceServiceImpl implements DeviceService {
                 }
             }
 
-            historyCache.remove(device.getId());
+            evictDeviceHistoryCache(device.getId());
             if (device.getHome() != null && device.getHome().getId() != null) {
 
                 applicationEventPublisher.publishEvent(new DeviceStateChangedEvent(
@@ -647,9 +776,11 @@ public class DeviceServiceImpl implements DeviceService {
 
 
         Device saved = deviceRepository.save(device);
-        historyCache.remove(deviceId);
-        if (energyAnalyticsService != null && getHomeId(device) != null) {
-            energyAnalyticsService.evictHomeAndDeviceCache(getHomeId(device), deviceId);
+        UUID homeId = getHomeId(device);
+        evictDeviceHistoryCache(deviceId);
+        evictHomeDevicesAndActivityCache(homeId, true);
+        if (energyAnalyticsService != null && homeId != null) {
+            energyAnalyticsService.evictHomeAndDeviceCache(homeId, deviceId);
         }
         DeviceResponse res = DeviceResponse.fromEntity(saved);
         if (res != null) {
@@ -703,15 +834,17 @@ public class DeviceServiceImpl implements DeviceService {
 
 
 
-        checkHomeOwner(userId, getHomeId(device));
+        UUID homeId = getHomeId(device);
+        checkHomeOwner(userId, homeId);
 
         deviceReferenceCleaner.detach(deviceId);
         device.setDeleted(true);
 
         deviceRepository.save(device);
-        historyCache.remove(deviceId);
-        if (energyAnalyticsService != null && getHomeId(device) != null) {
-            energyAnalyticsService.evictHomeAndDeviceCache(getHomeId(device), deviceId);
+        evictDeviceHistoryCache(deviceId);
+        evictHomeDevicesAndActivityCache(homeId, true);
+        if (energyAnalyticsService != null && homeId != null) {
+            energyAnalyticsService.evictHomeAndDeviceCache(homeId, deviceId);
         }
     }
 
@@ -730,9 +863,22 @@ public class DeviceServiceImpl implements DeviceService {
         checkHomeAccess(userId, getHomeId(device));
         homeAuthorizationService.requireDeviceAccess(userId, deviceId, AccessLevel.VIEW);
 
-        CacheEntry<List<com.hesta.backend.dto.response.DeviceStateHistoryResponse>> cached = historyCache.get(deviceId);
-        if (cached != null && !cached.isExpired()) {
-            return cached.value();
+        if (cacheService != null) {
+            if (cacheService.isReadThroughCacheEnabled()) {
+                java.util.Optional<List<com.hesta.backend.dto.response.DeviceStateHistoryResponse>> cachedOpt = cacheService.get(
+                        HISTORY_CACHE_NAMESPACE,
+                        deviceId.toString(),
+                        new TypeReference<List<com.hesta.backend.dto.response.DeviceStateHistoryResponse>>() {}
+                );
+                if (cachedOpt.isPresent()) {
+                    return cachedOpt.get();
+                }
+            }
+        } else {
+            CacheEntry<List<com.hesta.backend.dto.response.DeviceStateHistoryResponse>> cached = historyCache.get(deviceId);
+            if (cached != null && !cached.isExpired()) {
+                return cached.value();
+            }
         }
 
         List<com.hesta.backend.dto.response.DeviceStateHistoryResponse> result = deviceStateHistoryRepository
@@ -743,7 +889,86 @@ public class DeviceServiceImpl implements DeviceService {
 
                 .collect(Collectors.toList());
 
-        historyCache.put(deviceId, new CacheEntry<>(result, System.currentTimeMillis() + HISTORY_CACHE_TTL_MILLIS));
+        if (cacheService != null) {
+            if (cacheService.isReadThroughCacheEnabled()) {
+                cacheService.put(HISTORY_CACHE_NAMESPACE, deviceId.toString(), result, Duration.ofMillis(HISTORY_CACHE_TTL_MILLIS));
+            }
+        } else {
+            historyCache.put(deviceId, new CacheEntry<>(result, System.currentTimeMillis() + HISTORY_CACHE_TTL_MILLIS));
+        }
+        return result;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<com.hesta.backend.dto.response.HomeActivityItemResponse> getHomeRecentActivity(
+            UUID userId, UUID homeId, int limit) {
+        checkHomeAccess(userId, homeId);
+        MemberAccessContext ctx = homeAuthorizationService.loadAccessContext(homeId, userId);
+        int clamped = Math.max(1, Math.min(limit, 50));
+        String scopeKey = (ctx == null || ctx.isOwner() || ctx.scope() != AccessScope.CUSTOM)
+                ? "ALL"
+                : ("USER:" + (userId != null ? userId.toString() : "anon"));
+        String cacheKey = homeId + ":" + scopeKey + ":" + clamped;
+
+        if (cacheService != null && cacheService.isReadThroughCacheEnabled()) {
+            java.util.Optional<List<com.hesta.backend.dto.response.HomeActivityItemResponse>> cached =
+                    cacheService.get(
+                            HOME_ACTIVITY_NAMESPACE,
+                            cacheKey,
+                            new TypeReference<List<com.hesta.backend.dto.response.HomeActivityItemResponse>>() {}
+                    );
+            if (cached.isPresent()) {
+                return cached.get();
+            }
+        }
+
+        List<Device> visibleDevices = deviceRepository.findByHomeIdWithRoomAndNode(homeId).stream()
+                .filter(d -> !d.isDeleted())
+                .filter(d -> {
+                    if (ctx != null && !ctx.isOwner() && ctx.scope() == AccessScope.CUSTOM) {
+                        AccessLevel level = homeAuthorizationService.effectiveLevel(ctx, d);
+                        return level != null && level.canView();
+                    }
+                    return true;
+                })
+                .toList();
+
+        if (visibleDevices.isEmpty()) {
+            if (cacheService != null && cacheService.isReadThroughCacheEnabled()) {
+                cacheService.put(HOME_ACTIVITY_NAMESPACE, cacheKey, Collections.emptyList(), HOME_ACTIVITY_CACHE_TTL);
+            }
+            return Collections.emptyList();
+        }
+
+        Map<UUID, Device> deviceById = visibleDevices.stream()
+                .collect(Collectors.toMap(Device::getId, d -> d, (a, b) -> a));
+
+        List<com.hesta.backend.dto.response.HomeActivityItemResponse> result = deviceStateHistoryRepository
+                .findRecentByDeviceIds(
+                        new ArrayList<>(deviceById.keySet()),
+                        org.springframework.data.domain.PageRequest.of(0, clamped))
+                .stream()
+                .limit(clamped)
+                .map(h -> {
+                    UUID devId = h.getDevice() != null ? h.getDevice().getId() : null;
+                    Device dev = devId != null ? deviceById.get(devId) : null;
+                    return com.hesta.backend.dto.response.HomeActivityItemResponse.builder()
+                            .id(h.getId())
+                            .deviceId(devId)
+                            .deviceName(dev != null ? dev.getName() : "Thiết bị")
+                            .deviceType(dev != null ? dev.getDeviceType() : null)
+                            .previousState(h.getPreviousState())
+                            .newState(h.getNewState())
+                            .source(h.getSource() != null ? h.getSource().name() : null)
+                            .changedAt(h.getChangedAt())
+                            .build();
+                })
+                .toList();
+
+        if (cacheService != null && cacheService.isReadThroughCacheEnabled()) {
+            cacheService.put(HOME_ACTIVITY_NAMESPACE, cacheKey, result, HOME_ACTIVITY_CACHE_TTL);
+        }
         return result;
     }
 
@@ -751,15 +976,60 @@ public class DeviceServiceImpl implements DeviceService {
     public void evictDeviceHistoryCache(UUID deviceId) {
         if (deviceId != null) {
             historyCache.remove(deviceId);
+            if (cacheService != null) {
+                cacheService.evict(HISTORY_CACHE_NAMESPACE, deviceId.toString());
+            }
         } else {
             historyCache.clear();
+            if (cacheService != null) {
+                cacheService.clearNamespace(HISTORY_CACHE_NAMESPACE);
+            }
         }
     }
 
-    @org.springframework.context.event.EventListener
+    private void evictHomeDevicesAndActivityCache(UUID homeId, boolean includeRooms) {
+        if (cacheService == null || homeId == null) {
+            return;
+        }
+        String prefix = homeId + ":";
+        cacheService.evictByPrefix(HOME_DEVICES_NAMESPACE, prefix);
+        cacheService.evictByPrefix(HOME_ACTIVITY_NAMESPACE, prefix);
+        if (includeRooms) {
+            cacheService.evictByPrefix(ROOMS_HOME_NAMESPACE, prefix);
+        }
+    }
+
+    @org.springframework.transaction.event.TransactionalEventListener(
+            phase = org.springframework.transaction.event.TransactionPhase.AFTER_COMMIT,
+            fallbackExecution = true)
+    @org.springframework.core.annotation.Order(org.springframework.core.Ordered.HIGHEST_PRECEDENCE)
     public void onDeviceStateChanged(DeviceStateChangedEvent event) {
-        if (event != null && event.payload() != null && event.payload().deviceId() != null) {
+        if (event == null) return;
+        if (event.payload() != null && event.payload().deviceId() != null) {
             evictDeviceHistoryCache(event.payload().deviceId());
+        }
+        if (event.homeId() != null) {
+            evictHomeDevicesAndActivityCache(event.homeId(), false);
+        }
+    }
+
+    @org.springframework.transaction.event.TransactionalEventListener(
+            phase = org.springframework.transaction.event.TransactionPhase.AFTER_COMMIT,
+            fallbackExecution = true)
+    @org.springframework.core.annotation.Order(org.springframework.core.Ordered.HIGHEST_PRECEDENCE)
+    public void onSensorReadingUpdated(com.hesta.backend.dto.command.SensorReadingUpdatedEvent event) {
+        if (event != null && event.homeId() != null && cacheService != null) {
+            cacheService.evictByPrefix(HOME_DEVICES_NAMESPACE, event.homeId() + ":");
+        }
+    }
+
+    @org.springframework.transaction.event.TransactionalEventListener(
+            phase = org.springframework.transaction.event.TransactionPhase.AFTER_COMMIT,
+            fallbackExecution = true)
+    @org.springframework.core.annotation.Order(org.springframework.core.Ordered.HIGHEST_PRECEDENCE)
+    public void onMemberAccessChanged(com.hesta.backend.event.MemberAccessChangedEvent event) {
+        if (event != null && event.homeId() != null) {
+            evictHomeDevicesAndActivityCache(event.homeId(), false);
         }
     }
 
@@ -1340,7 +1610,7 @@ public class DeviceServiceImpl implements DeviceService {
 
                 }
 
-                case "GATE", "ROLLING_DOOR", "DOOR", "CURTAIN" -> {
+                case "GATE", "GATE_MOTOR", "ROLLING_DOOR", "DOOR", "CURTAIN" -> {
 
                     result.put("GATE", List.of("OPEN", "CLOSE", "STOP", "GATE_OPEN", "GATE_CLOSE", "GATE_STOP"));
 
@@ -1388,6 +1658,22 @@ public class DeviceServiceImpl implements DeviceService {
 
                     result.put("AI_INTRUSION_DETECT", List.of("SET_AI_MODE"));
 
+                }
+
+                case "TV" -> {
+                    result.put("POWER", List.of("TURN_ON", "TURN_OFF", "TOGGLE", "POWER_ON", "POWER_OFF", "SET_POWER"));
+                    result.put("VOLUME", List.of("VOL_UP", "VOL_DOWN", "MUTE"));
+                    result.put("CHANNEL", List.of("CH_UP", "CH_DOWN", "SET_CHANNEL"));
+                    result.put("NAVIGATION", List.of("UP", "DOWN", "LEFT", "RIGHT", "OK", "HOME", "BACK", "MENU", "INPUT"));
+                    result.put("IR_TRANSMIT", List.of("SEND_IR_CODE", "SEND_BUTTON"));
+                }
+
+                case "WATER_PUMP" -> {
+                    result.put("POWER", List.of("TURN_ON", "TURN_OFF", "TOGGLE", "MOTOR_ON", "MOTOR_OFF"));
+                }
+
+                case "LUX_SENSOR", "LIGHT_SENSOR" -> {
+                    result.put("LIGHT_READ", List.of());
                 }
 
                 default -> {

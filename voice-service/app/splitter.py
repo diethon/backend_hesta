@@ -62,7 +62,8 @@ ACTION_PHRASES = [
     "tắt tất cả", "tắt hết", "tắt toàn bộ",
     "mở tất cả", "mở hết", "mở toàn bộ",
     "đóng tất cả", "đóng hết", "đóng toàn bộ",
-    "bật", "tắt", "mở", "đóng", "dừng",
+    "kích hoạt", "thực thi", "áp dụng",
+    "bật", "tắt", "mở", "đóng", "dừng", "chạy", "hủy", "ngưng", "thoát",
     "chỉnh nhiệt độ", "đặt nhiệt độ", "tăng nhiệt độ", "giảm nhiệt độ",
     "chỉnh độ sáng", "đặt độ sáng", "tăng độ sáng", "giảm độ sáng",
     "chỉnh", "đặt", "tăng", "giảm",
@@ -74,9 +75,10 @@ ACTION_PHRASES = [
 
 # Từ khóa thiết bị (sắp xếp dài trước ngắn sau)
 DEVICE_KEYWORDS = [
+    "kịch bản", "kết bạn", "kết bài", "kịch bài", "kích bài", "kết bản", "kích bản", "kịch bảng", "kết bảng", "ngữ cảnh",
     "bình nóng lạnh", "bình nước nóng", "máy nước nóng",
     "quạt thông gió", "quạt treo tường", "quạt trần", "quạt cây", "quạt",
-    "đèn led rgb", "đèn led", "đèn rgb", "đèn ngủ", "đèn trần", "đèn bàn", "đèn chùm", "đèn",
+    "đèn led rgb", "đèn led", "đèn rgb", "đèn chiếu tivi", "đèn chiếu tv", "đèn ngủ", "đèn trần", "đèn bàn", "đèn chùm", "đèn",
     "máy lạnh", "điều hòa", "máy bơm nước", "máy bơm",
     "rèm cửa", "màn cửa", "rèm",
     "cửa cuốn", "cửa cuống", "cửa gara", "cửa garage", "cửa chính", "cửa sổ", "cửa", "cổng",
@@ -286,13 +288,20 @@ def split_compound_command(text: str, custom_rooms: Optional[List[str]] = None) 
 
     # Xử lý hậu kỳ: Nếu mệnh đề đầu tiên chưa có room mà mệnh đề sau có room,
     # và giữa chúng là liên từ 'và' (như 'bật đèn và quạt phòng khách')
+    # TUYỆT ĐỐI không ghép phòng của vế 2 vào vế 1 nếu vế 1 là kịch bản / cổng / máy bơm!
+    _NON_ROOM_INHERIT_DEVICES = {
+        "kịch bản", "kết bạn", "kết bài", "kịch bài", "kích bài",
+        "kết bản", "kích bản", "kịch bảng", "kết bảng", "ngữ cảnh",
+        "cổng", "cửa cuốn", "cửa cuống", "cửa gara", "cửa garage",
+        "máy bơm", "máy bơm nước",
+    }
     if len(resolved_clauses) == 2:
         c1, c2 = resolved_clauses[0], resolved_clauses[1]
         r1 = extract_room_name(c1, custom_rooms)
         r2 = extract_room_name(c2, custom_rooms)
         if not r1 and r2:
             d1 = extract_device_phrase(c1)
-            if d1 and not is_whole_house_clause(c1):
+            if d1 and d1 not in _NON_ROOM_INHERIT_DEVICES and not is_whole_house_clause(c1):
                 resolved_clauses[0] = f"{c1} {r2}"
 
     logger.info("Compound command split: '%s' → %s", text, resolved_clauses)

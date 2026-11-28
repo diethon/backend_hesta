@@ -769,6 +769,69 @@
         "tắt tivi phòng khách",
         "tắt tv phòng khách"
       ]
+    },
+    {
+      "action": "TURN_ON",
+      "device_type": "socket",
+      "patterns": [
+        "bật ổ cắm",
+        "mở ổ cắm",
+        "bật ổ cắm lên",
+        "bật ổ cắm thông minh",
+        "bật tất cả ổ cắm",
+        "bật hết ổ cắm",
+        "bật toàn bộ ổ cắm"
+      ]
+    },
+    {
+      "action": "TURN_OFF",
+      "device_type": "socket",
+      "patterns": [
+        "tắt ổ cắm",
+        "ngắt ổ cắm",
+        "tắt ổ cắm đi",
+        "tắt ổ cắm thông minh",
+        "tắt tất cả ổ cắm",
+        "tắt hết ổ cắm",
+        "tắt toàn bộ ổ cắm"
+      ]
+    },
+    {
+      "action": "ACTIVATE_SCENE",
+      "device_type": "scene",
+      "patterns": [
+        "bật kịch bản",
+        "chạy kịch bản",
+        "kích hoạt kịch bản",
+        "mở kịch bản",
+        "thực thi kịch bản",
+        "áp dụng kịch bản",
+        "chuyển sang kịch bản",
+        "bật kịch bản 1",
+        "bật kịch bản 2",
+        "bật kịch bản chào buổi sáng",
+        "bật kịch bản đi ngủ",
+        "bật kịch bản nghỉ trưa",
+        "bật kịch bản xem phim",
+        "bật ngữ cảnh"
+      ]
+    },
+    {
+      "action": "DEACTIVATE_SCENE",
+      "device_type": "scene",
+      "patterns": [
+        "tắt kịch bản",
+        "dừng kịch bản",
+        "hủy kịch bản",
+        "ngưng kịch bản",
+        "thoát kịch bản",
+        "đóng kịch bản",
+        "tắt kịch bản 1",
+        "tắt kịch bản 2",
+        "tắt kịch bản nghỉ trưa",
+        "tắt kịch bản xem phim",
+        "tắt ngữ cảnh"
+      ]
     }
   ]
 }
