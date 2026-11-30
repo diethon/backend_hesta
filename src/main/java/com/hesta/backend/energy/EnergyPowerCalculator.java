@@ -7,6 +7,7 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 
 /**
  * Shared timezone, baseline wattage, and active-power evaluation rules for Energy Analytics & Demand Response.
@@ -18,6 +19,10 @@ public final class EnergyPowerCalculator {
     private static final List<String> POWER_METRIC_KEYS = List.of(
             "POWER", "WATT", "WATTS", "ACTIVE_POWER", "power_w", "watts", "wattage"
     );
+    public static final List<String> HISTORY_STATE_KEYS = Stream.concat(
+            Stream.of("power", "state", "brightness", "speed", "mode", "temperature"),
+            POWER_METRIC_KEYS.stream()
+    ).toList();
 
     private EnergyPowerCalculator() {
     }

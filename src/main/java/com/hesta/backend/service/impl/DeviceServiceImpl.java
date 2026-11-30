@@ -9,6 +9,7 @@ import com.hesta.backend.dto.command.DeviceStateChangedEvent;
 import com.hesta.backend.dto.request.DeviceUpdateRequest;
 
 import com.hesta.backend.dto.response.DeviceResponse;
+import com.hesta.backend.energy.EnergyPowerCalculator;
 
 import com.hesta.backend.entity.Device;
 
@@ -677,9 +678,13 @@ public class DeviceServiceImpl implements DeviceService {
             evictDeviceHistoryCache(device.getId());
             if (device.getHome() != null && device.getHome().getId() != null) {
 
+                // A saved state can close a gap from throttled samples. A powered device can use updatedAt as its start time.
+                boolean invalidatesEnergyCache = shouldSaveHistory || statusChanged
+                        || EnergyPowerCalculator.isStateOn(device, prevState)
+                        || EnergyPowerCalculator.isStateOn(device, newState);
                 applicationEventPublisher.publishEvent(new DeviceStateChangedEvent(
 
-                        device.getHome().getId(), twinSnapshotMapper.device(device)));
+                        device.getHome().getId(), twinSnapshotMapper.device(device), invalidatesEnergyCache));
 
             }
 
