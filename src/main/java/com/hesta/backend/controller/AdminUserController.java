@@ -11,6 +11,7 @@ import com.hesta.backend.dto.response.PageResponse;
 import com.hesta.backend.enums.AccountStatus;
 import com.hesta.backend.enums.AuthProvider;
 import com.hesta.backend.enums.PlatformRole;
+import com.hesta.backend.security.CustomUserDetails;
 import com.hesta.backend.service.AdminUserService;
 import jakarta.validation.Valid;
 import lombok.AccessLevel;
@@ -22,6 +23,7 @@ import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.UUID;
@@ -108,8 +110,9 @@ public class AdminUserController {
     @PatchMapping("/{id}/status")
     public ResponseEntity<ApiResponse<AdminUserResponse>> updateUserStatus(
             @PathVariable UUID id,
-            @Valid @RequestBody AdminUpdateUserStatusRequest request) {
-        AdminUserResponse result = adminUserService.updateUserStatus(id, request.getStatus());
+            @Valid @RequestBody AdminUpdateUserStatusRequest request,
+            @AuthenticationPrincipal CustomUserDetails currentUser) {
+        AdminUserResponse result = adminUserService.updateUserStatus(id, request.getStatus(), currentUser.getId());
 
         return ResponseEntity.ok(ApiResponse.<AdminUserResponse>builder()
                 .code(1000)

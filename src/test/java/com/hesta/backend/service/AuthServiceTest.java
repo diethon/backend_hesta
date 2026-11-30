@@ -191,6 +191,37 @@ class AuthServiceTest {
     }
 
     @Test
+    void login_AdminLockedAccount_RejectedEvenWithCorrectPassword() {
+        activeUser.setStatus(AccountStatus.LOCKED);
+        activeUser.setLockedUntil(null);
+        when(userRepository.findByEmail(loginRequest.getEmail())).thenReturn(Optional.of(activeUser));
+
+        AppException exception = assertThrows(AppException.class, () -> authService.login(loginRequest));
+
+        assertEquals(ErrorCode.ACCOUNT_LOCKED, exception.getErrorCode());
+        assertEquals(AccountStatus.LOCKED, activeUser.getStatus());
+        verify(userRepository, never()).save(any(User.class));
+    }
+
+    @Test
+    void login_ExpiredAutoLock_UnlocksOnCorrectPassword() {
+        activeUser.setStatus(AccountStatus.LOCKED);
+        activeUser.setLockedUntil(java.time.OffsetDateTime.now().minusMinutes(1));
+        when(userRepository.findByEmail(loginRequest.getEmail())).thenReturn(Optional.of(activeUser));
+        when(passwordEncoder.matches(loginRequest.getPassword(), activeUser.getPasswordHash())).thenReturn(true);
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(jwtTokenProvider.generateAccessToken(any(User.class))).thenReturn("mockJwtToken");
+        when(jwtTokenProvider.generateRefreshTokenString()).thenReturn("mockRefreshToken");
+        when(jwtTokenProvider.hashToken(anyString())).thenReturn("hashedRefreshToken");
+        when(jwtTokenProvider.getJwtExpirationInMs()).thenReturn(3600000L);
+        when(jwtTokenProvider.getRefreshTokenExpirationInMs()).thenReturn(604800000L);
+
+        authService.login(loginRequest);
+
+        assertEquals(AccountStatus.ACTIVE, activeUser.getStatus());
+    }
+
+    @Test
     void loginWithGoogle_NewUser_Success() {
         GoogleAuthService.GoogleUserInfo googleUserInfo = GoogleAuthService.GoogleUserInfo.builder()
                 .email("googleuser@example.com")

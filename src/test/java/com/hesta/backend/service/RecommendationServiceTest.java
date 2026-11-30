@@ -276,7 +276,7 @@ class RecommendationServiceTest {
         when(rules.create(eq(userId), eq(homeId), any())).thenReturn(AutomationRuleResponse.builder().id(UUID.randomUUID()).build());
         when(recommendations.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
 
-        var result = service.approve(userId, homeId, recommendationId);
+        var result = service.approve(userId, homeId, recommendationId, null);
 
         assertThat(result.getStatus()).isEqualTo("ACCEPTED");
         // The time travels with the rule so the rule is never saved without one.
@@ -289,6 +289,35 @@ class RecommendationServiceTest {
         verify(behaviorEventRecorder).recordRecommendationFeedback(
                 eq(home), eq(userId), eq(device), eq(recommendationId), eq("ACCEPTED"), eq("ML"), eq("rf-v1.0.0")
         );
+    }
+
+    @Test
+    void approvalWithEditedRuleSavesThatRuleInsteadOfTheProposedOne() {
+        when(recommendations.findByIdAndHomeId(recommendationId, homeId)).thenReturn(Optional.of(pending()));
+        when(users.findById(userId)).thenReturn(Optional.of(User.builder().id(userId).build()));
+        when(recommendations.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        CreateAutomationRuleRequest edited = CreateAutomationRuleRequest.builder().name("Bật đèn sớm hơn").build();
+
+        var result = service.approve(userId, homeId, recommendationId, edited);
+
+        assertThat(result.getStatus()).isEqualTo("ACCEPTED");
+        verify(rules).create(userId, homeId, edited);
+        verify(behaviorEventRecorder).recordRecommendationFeedback(
+                eq(home), eq(userId), eq(device), eq(recommendationId), eq("ACCEPTED"), eq("ML"), eq("rf-v1.0.0")
+        );
+    }
+
+    @Test
+    void explanationDropsTechnicalDetails() {
+        assertThat(com.hesta.backend.service.impl.RecommendationServiceImpl.shortExplanation(
+                "Bạn bật Điều hòa khoảng 16:30 vào 25/29 ngày gần đây (lệch ±16 phút). Độ tin cậy 82% theo mô hình học máy của nhà bạn."))
+                .isEqualTo("Bạn bật Điều hòa khoảng 16:30 vào 25/29 ngày gần đây.");
+        assertThat(com.hesta.backend.service.impl.RecommendationServiceImpl.shortExplanation(
+                "AI phát hiện bạn thường bật Đèn vào khoảng 07:15 với độ tin cậy 91%."))
+                .isEqualTo("Bạn thường bật Đèn vào khoảng 07:15.");
+        assertThat(com.hesta.backend.service.impl.RecommendationServiceImpl.shortExplanation(
+                "Bạn thường tắt Quạt khoảng 01:29, 28/29 ngày gần đây."))
+                .isEqualTo("Bạn thường tắt Quạt khoảng 01:29, 28/29 ngày gần đây.");
     }
 
     @Test

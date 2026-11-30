@@ -169,8 +169,8 @@ public class RecommendationServiceImpl implements RecommendationService {
 
     private AutomationRecommendation toEntity(MlRecommendationProposal proposal, Home home, Device device, String time) {
         String explanation = proposal.getReason() != null ? proposal.getReason()
-                : String.format("AI phát hiện bạn thường %s %s vào khoảng %s với độ tin cậy %d%%.",
-                verb(proposal.getAction()), device.getName(), time.substring(0, 5), (int) (confidence(proposal) * 100));
+                : String.format("Bạn thường %s %s vào khoảng %s.",
+                verb(proposal.getAction()), device.getName(), time.substring(0, 5));
         return AutomationRecommendation.builder()
                 .home(home)
                 .device(device)
@@ -272,12 +272,20 @@ public class RecommendationServiceImpl implements RecommendationService {
 
     // ---------------------------------------------------------------- answering
 
-    /** Accepting creates an enabled SCHEDULE rule with one device action at the recommended time. */
+    /**
+     * Accepting creates an enabled SCHEDULE rule with one device action at the recommended time, or the rule the
+     * user edited from it (validated like any new rule).
+     */
     @Override
     @Transactional
-    public RecommendationResponse approve(UUID userId, UUID homeId, UUID recommendationId) {
+    public RecommendationResponse approve(UUID userId, UUID homeId, UUID recommendationId,
+                                          CreateAutomationRuleRequest editedRule) {
         authorization.requireSceneManagement(userId, homeId);
         AutomationRecommendation recommendation = pending(homeId, recommendationId);
+        if (editedRule != null) {
+            rules.create(userId, homeId, editedRule);
+            return answer(recommendation, userId, "ACCEPTED");
+        }
         Device device = recommendation.getDevice();
         String action = String.valueOf(recommendation.getProposedAction().get("action"));
         String rawTime = String.valueOf(recommendation.getTriggerCondition().get("time"));
@@ -290,7 +298,7 @@ public class RecommendationServiceImpl implements RecommendationService {
 
         rules.create(userId, homeId, CreateAutomationRuleRequest.builder()
                 .name(uniqueRuleName(homeId, device, action, rawTime))
-                .description(recommendation.getExplanation())
+                .description(shortExplanation(recommendation.getExplanation()))
                 .triggerType("SCHEDULE")
                 .enabled(true)
                 .conditions(List.of())
@@ -353,6 +361,18 @@ public class RecommendationServiceImpl implements RecommendationService {
         return name;
     }
 
+    private static final java.util.regex.Pattern TECHNICAL_TAIL =
+            java.util.regex.Pattern.compile("\\s*\\(lệch|[.,]?\\s*(với )?độ tin cậy", java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    /** Older texts carry the spread, percentage and engine; users only need the habit itself. */
+    public static String shortExplanation(String text) {
+        if (text == null || text.isBlank()) return text;
+        var tail = TECHNICAL_TAIL.matcher(text);
+        String head = (tail.find() && tail.start() > 0 ? text.substring(0, tail.start()) : text).trim()
+                .replaceFirst("^AI phát hiện bạn", "Bạn");
+        return head.matches(".*[.!?]$") ? head : head + ".";
+    }
+
     /** Learned settings only make sense when turning on; "power" is implied by the action itself. */
     public static Map<String, Object> proposedParameters(AutomationRecommendation recommendation, String action) {
         Map<String, Object> parameters = new HashMap<>();
@@ -410,7 +430,7 @@ public class RecommendationServiceImpl implements RecommendationService {
                 .roomName(device != null && device.getRoom() != null ? device.getRoom().getName() : null)
                 .triggerCondition(item.getTriggerCondition())
                 .proposedAction(item.getProposedAction())
-                .explanation(item.getExplanation())
+                .explanation(shortExplanation(item.getExplanation()))
                 .confidence(confidence)
                 .status(item.getStatus())
                 .engineType(item.getEngineType() != null ? item.getEngineType() : "RULE_BASED")
