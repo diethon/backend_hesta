@@ -1,5 +1,6 @@
 package com.hesta.backend.service.impl;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hesta.backend.dto.command.DeviceStateChangedEvent;
 import com.hesta.backend.dto.response.EnergyAnalyticsResponse;
 import com.hesta.backend.energy.EnergyPowerCalculator;
@@ -15,6 +16,7 @@ import com.hesta.backend.enums.MemberStatus;
 import com.hesta.backend.repository.DeviceEnergyRollupRepository;
 import com.hesta.backend.repository.DeviceRepository;
 import com.hesta.backend.repository.DeviceStateHistoryRepository;
+import com.hesta.backend.repository.DeviceStateHistoryRepository.EnergyHistoryRow;
 import com.hesta.backend.service.HomeAuthorizationService;
 import com.hesta.backend.service.MemberAccessContext;
 import org.junit.jupiter.api.Test;
@@ -24,6 +26,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
@@ -34,6 +37,8 @@ import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class EnergyAnalyticsServiceImplTest {
+    private static final ObjectMapper JSON = new ObjectMapper();
+
 
     @Mock
     private DeviceRepository deviceRepository;
@@ -85,14 +90,15 @@ class EnergyAnalyticsServiceImplTest {
                 .newState(Map.of("power", "ON"))
                 .build();
 
-        when(historyRepository.findByDeviceIdsAndChangedAtBetween(eq(List.of(deviceId)), any(OffsetDateTime.class), any(OffsetDateTime.class)))
+        when(historyRepository.findEnergySamplesInWindow(eq(List.of(deviceId)), any(OffsetDateTime.class),
+                any(OffsetDateTime.class), anyList()))
                 .thenAnswer(invocation -> {
                     OffsetDateTime startArg = invocation.getArgument(1);
                     // If startArg is around prevFrom -> return prevHistory, else currHistory
                     if (startArg.isBefore(from.minusDays(1))) {
-                        return List.of(prevHistory);
+                        return energyRows(prevHistory);
                     } else {
-                        return List.of(currHistory);
+                        return energyRows(currHistory);
                     }
                 });
 
@@ -121,7 +127,7 @@ class EnergyAnalyticsServiceImplTest {
                 .build();
 
         when(deviceRepository.findByHomeIdWithRoomAndNode(homeId)).thenReturn(List.of(device));
-        when(historyRepository.findByDeviceIdsAndChangedAtBetween(any(), any(), any()))
+        when(historyRepository.findEnergySamplesInWindow(anyList(), any(), any(), anyList()))
                 .thenReturn(Collections.emptyList());
 
         EnergyAnalyticsResponse response = energyAnalyticsService.getHomeEnergyAnalytics(userId, homeId, "7D");
@@ -149,7 +155,7 @@ class EnergyAnalyticsServiceImplTest {
                 .build();
 
         when(deviceRepository.findByHomeIdWithRoomAndNode(homeId)).thenReturn(List.of(device));
-        when(historyRepository.findByDeviceIdsAndChangedAtBetween(any(), any(), any()))
+        when(historyRepository.findEnergySamplesInWindow(anyList(), any(), any(), anyList()))
                 .thenReturn(Collections.emptyList());
 
         EnergyAnalyticsResponse response = energyAnalyticsService.getHomeEnergyAnalytics(userId, homeId, "30D");
@@ -189,8 +195,8 @@ class EnergyAnalyticsServiceImplTest {
                 .build();
 
         when(deviceRepository.findByHomeIdWithRoomAndNode(homeId)).thenReturn(List.of(device));
-        when(historyRepository.findByDeviceIdsAndChangedAtBetween(eq(List.of(deviceId)), any(), any()))
-                .thenReturn(List.of(history));
+        when(historyRepository.findEnergySamplesInWindow(eq(List.of(deviceId)), any(), any(), anyList()))
+                .thenReturn(energyRows(history));
 
         EnergyAnalyticsResponse response = energyAnalyticsService.getHomeEnergyAnalytics(userId, homeId, "24H");
 
@@ -213,6 +219,8 @@ class EnergyAnalyticsServiceImplTest {
         EnergyAnalyticsResponse second = energyAnalyticsService.getHomeEnergyAnalytics(userId, homeId, "30D");
 
         assertThat(first).isSameAs(second);
+        energyAnalyticsService.onDeviceStateChanged(new DeviceStateChangedEvent(homeId, null, false));
+        assertThat(energyAnalyticsService.getHomeEnergyAnalytics(userId, homeId, "30D")).isSameAs(first);
         verify(deviceRepository, times(1)).findByHomeIdWithRoomAndNode(homeId);
 
         // Evict via event
@@ -242,7 +250,7 @@ class EnergyAnalyticsServiceImplTest {
                 .build();
 
         when(deviceRepository.findByHomeIdWithRoomAndNode(homeId)).thenReturn(List.of(offlineAc));
-        when(historyRepository.findByDeviceIdsAndChangedAtBetween(any(), any(), any()))
+        when(historyRepository.findEnergySamplesInWindow(anyList(), any(), any(), anyList()))
                 .thenReturn(Collections.emptyList());
 
         EnergyAnalyticsResponse response = energyAnalyticsService.getHomeEnergyAnalytics(userId, homeId, "30D");
@@ -294,7 +302,7 @@ class EnergyAnalyticsServiceImplTest {
                 .thenReturn(Collections.emptyList());
         when(rollupRepo.sumKwhByDeviceIdsAndWindow(eq(List.of(deviceId)), any(), any()))
                 .thenReturn(new BigDecimal("0.5000"));
-        when(historyRepository.findByDeviceIdsAndChangedAtBetween(eq(List.of(deviceId)), any(), any()))
+        when(historyRepository.findEnergySamplesInWindow(eq(List.of(deviceId)), any(), any(), anyList()))
                 .thenReturn(Collections.emptyList());
 
         EnergyAnalyticsResponse response = energyAnalyticsService.getHomeEnergyAnalytics(userId, homeId, "24H");
@@ -328,11 +336,13 @@ class EnergyAnalyticsServiceImplTest {
         when(deviceRepository.findByHomeIdWithRoomAndNode(homeId)).thenReturn(List.of(rolled, raw));
         when(rollups.findByDeviceIdInAndBucketStartGreaterThanEqualAndBucketStartLessThanOrderByBucketStartAsc(
                 allIds, from, hour)).thenReturn(List.of(rollup));
-        when(historyRepository.findLatestBeforeByDeviceIds(anyList(), any())).thenReturn(List.of());
-        when(historyRepository.findLatestBeforeByDeviceIds(List.of(rolled.getId()), hour)).thenReturn(List.of(carryOn));
-        when(historyRepository.findByDeviceIdsAndChangedAtBetween(anyList(), any(), any())).thenReturn(List.of());
-        when(historyRepository.findByDeviceIdsAndChangedAtBetween(List.of(raw.getId()), from, now))
-                .thenReturn(List.of(rawOn, rawOff));
+        List<String> stateKeys = EnergyPowerCalculator.HISTORY_STATE_KEYS;
+        when(historyRepository.findLatestEnergySamplesBefore(anyList(), any(), anyList())).thenReturn(List.of());
+        when(historyRepository.findLatestEnergySamplesBefore(List.of(rolled.getId()), hour, stateKeys))
+                .thenReturn(energyRows(carryOn));
+        when(historyRepository.findEnergySamplesInWindow(anyList(), any(), any(), anyList())).thenReturn(List.of());
+        when(historyRepository.findEnergySamplesInWindow(List.of(raw.getId()), from, now, stateKeys))
+                .thenReturn(energyRows(rawOn, rawOff));
 
         try (var clock = mockStatic(EnergyPowerCalculator.class, CALLS_REAL_METHODS)) {
             clock.when(EnergyPowerCalculator::nowVn).thenReturn(now);
@@ -342,8 +352,55 @@ class EnergyAnalyticsServiceImplTest {
             assertThat(response.getSummary().getTotalKwh()).isEqualTo(3.5);
             assertThat(response.getTimeSeries().getLast().getKwh()).isEqualTo(0.5);
         }
-        verify(historyRepository).findByDeviceIdsAndChangedAtBetween(List.of(rolled.getId()), hour, now);
-        verify(historyRepository, never()).findByDeviceIdsAndChangedAtBetween(allIds, from, now);
+        verify(historyRepository).findEnergySamplesInWindow(List.of(rolled.getId()), hour, now, stateKeys);
+        verify(historyRepository, never()).findEnergySamplesInWindow(allIds, from, now, stateKeys);
+    }
+
+    @Test
+    void getDeviceEnergy_readsOnlyLiveHourWithRollupsAndCarriesLastState() {
+        UUID deviceId = UUID.randomUUID();
+        Device device = Device.builder().id(deviceId).deviceType("LIGHT").settings(Map.of("wattage", 1000))
+                .status(DeviceStatus.ONLINE).currentState(Map.of("power", "OFF")).build();
+        OffsetDateTime now = OffsetDateTime.parse("2026-11-20T12:30:00+07:00");
+        OffsetDateTime hour = now.truncatedTo(ChronoUnit.HOURS);
+        OffsetDateTime from = hour.minusHours(23);
+        DeviceEnergyRollupRepository rollups = mock(DeviceEnergyRollupRepository.class);
+        energyAnalyticsService.setRollupRepository(rollups);
+        when(deviceRepository.findById(deviceId)).thenReturn(Optional.of(device));
+        when(rollups.findByDeviceIdAndBucketStartGreaterThanEqualAndBucketStartLessThanOrderByBucketStartAsc(deviceId, from, hour))
+                .thenReturn(List.of(DeviceEnergyRollup.builder().deviceId(deviceId).bucketStart(hour.minusHours(1))
+                        .kwh(BigDecimal.ONE).onSeconds(3600).build()));
+        List<String> stateKeys = EnergyPowerCalculator.HISTORY_STATE_KEYS;
+        when(historyRepository.findLatestEnergySamplesBefore(List.of(deviceId), hour, stateKeys))
+                .thenReturn(List.of(new TestHistoryRow(deviceId, hour.minusMinutes(30).toInstant(),
+                        null, "{\"power\":\"ON\"}")));
+
+        try (var clock = mockStatic(EnergyPowerCalculator.class, CALLS_REAL_METHODS)) {
+            clock.when(EnergyPowerCalculator::nowVn).thenReturn(now);
+            var result = energyAnalyticsService.getDeviceEnergy(UUID.randomUUID(), deviceId, "24H");
+            assertThat(result.getKwh()).isEqualTo(1.5);
+            assertThat(result.getTotalOnHours()).isEqualTo(1.5);
+        }
+        verify(historyRepository).findEnergySamplesInWindow(List.of(deviceId), hour, now, stateKeys);
+        verify(historyRepository, never()).findEnergySamplesInWindow(List.of(deviceId), from, now, stateKeys);
+    }
+
+    @Test
+    void getDeviceEnergy_doesNotFallBackWhenStoredPreviousStateOnlyHasUnrelatedFields() {
+        UUID deviceId = UUID.randomUUID();
+        Device device = Device.builder().id(deviceId).deviceType("LIGHT").settings(Map.of("wattage", 1000))
+                .status(DeviceStatus.ONLINE).currentState(Map.of("power", "OFF")).build();
+        OffsetDateTime now = OffsetDateTime.parse("2026-11-20T12:30:00+07:00");
+        OffsetDateTime from = now.truncatedTo(ChronoUnit.HOURS).minusHours(23);
+        when(deviceRepository.findById(deviceId)).thenReturn(Optional.of(device));
+        when(historyRepository.findEnergySamplesInWindow(List.of(deviceId), from, now, EnergyPowerCalculator.HISTORY_STATE_KEYS))
+                .thenReturn(List.of(new TestHistoryRow(deviceId, from.plusHours(1).toInstant(), "{}", "{\"power\":\"OFF\"}")));
+
+        try (var clock = mockStatic(EnergyPowerCalculator.class, CALLS_REAL_METHODS)) {
+            clock.when(EnergyPowerCalculator::nowVn).thenReturn(now);
+            assertThat(energyAnalyticsService.getDeviceEnergy(UUID.randomUUID(), deviceId, "24H").getKwh()).isZero();
+        }
+        verify(historyRepository, never()).findLatestEnergySamplesBefore(anyList(), any(), anyList());
     }
 
     @Test
@@ -372,7 +429,7 @@ class EnergyAnalyticsServiceImplTest {
         when(homeAuthorizationService.effectiveLevel(customCtx, visible)).thenReturn(AccessLevel.VIEW);
         when(homeAuthorizationService.effectiveLevel(customCtx, hidden)).thenReturn(AccessLevel.NONE);
         when(deviceRepository.findByHomeIdWithRoomAndNode(homeId)).thenReturn(List.of(visible, hidden));
-        when(historyRepository.findByDeviceIdsAndChangedAtBetween(any(), any(), any())).thenReturn(Collections.emptyList());
+        when(historyRepository.findEnergySamplesInWindow(anyList(), any(), any(), anyList())).thenReturn(Collections.emptyList());
 
         EnergyAnalyticsResponse ownerRes = energyAnalyticsService.getHomeEnergyAnalytics(ownerId, homeId, "30D");
         EnergyAnalyticsResponse memberRes = energyAnalyticsService.getHomeEnergyAnalytics(memberId, homeId, "30D");
@@ -407,8 +464,8 @@ class EnergyAnalyticsServiceImplTest {
                 .previousState(Map.of("state", "OPENING")).newState(Map.of("state", "OPEN")).build();
 
         when(deviceRepository.findByHomeIdWithRoomAndNode(homeId)).thenReturn(List.of(gate));
-        when(historyRepository.findByDeviceIdsAndChangedAtBetween(eq(List.of(gateId)), any(), any()))
-                .thenReturn(List.of(hOpening, hOpen));
+        when(historyRepository.findEnergySamplesInWindow(eq(List.of(gateId)), any(), any(), anyList()))
+                .thenReturn(energyRows(hOpening, hOpen));
 
         EnergyAnalyticsResponse res = energyAnalyticsService.getHomeEnergyAnalytics(userId, homeId, "24H");
         // (350W * 10s) / 3600000 = 0.00097 kWh -> rounds to 0.00 kWh, instead of 350W * 2h = 0.70 kWh!
@@ -439,5 +496,23 @@ class EnergyAnalyticsServiceImplTest {
                     .as("Default wattage for %s", type)
                     .isEqualTo(watts);
         });
+    }
+
+    private static List<EnergyHistoryRow> energyRows(DeviceStateHistory... histories) {
+        return Arrays.stream(histories)
+                .<EnergyHistoryRow>map(history -> new TestHistoryRow(
+                        history.getDevice().getId(), history.getChangedAt().toInstant(),
+                        history.getPreviousState() == null || history.getPreviousState().isEmpty()
+                                ? null : JSON.valueToTree(history.getPreviousState()).toString(),
+                        history.getNewState() == null ? null : JSON.valueToTree(history.getNewState()).toString()))
+                .toList();
+    }
+
+    private record TestHistoryRow(UUID deviceId, Instant changedAt, String previousState, String newState)
+            implements EnergyHistoryRow {
+        @Override public UUID getDeviceId() { return deviceId; }
+        @Override public Instant getChangedAt() { return changedAt; }
+        @Override public String getPreviousState() { return previousState; }
+        @Override public String getNewState() { return newState; }
     }
 }

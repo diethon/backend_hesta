@@ -347,8 +347,8 @@ class HestaCacheServiceTest {
         com.hesta.backend.service.HomeAuthorizationService authService = mock(com.hesta.backend.service.HomeAuthorizationService.class);
 
         when(devRepo.findByHomeIdWithRoomAndNode(homeId)).thenReturn(devices);
-        when(histRepo.findByDeviceIdsAndChangedAtBetween(anyList(), any(), any())).thenReturn(List.of());
-        when(histRepo.findLatestBeforeByDeviceIds(anyList(), any())).thenReturn(List.of());
+        when(histRepo.findEnergySamplesInWindow(anyList(), any(), any(), anyList())).thenReturn(List.of());
+        when(histRepo.findLatestEnergySamplesBefore(anyList(), any(), anyList())).thenReturn(List.of());
 
         com.hesta.backend.service.impl.EnergyAnalyticsServiceImpl analytics =
                 new com.hesta.backend.service.impl.EnergyAnalyticsServiceImpl(devRepo, histRepo, authService);
@@ -356,7 +356,7 @@ class HestaCacheServiceTest {
         var res = analytics.getHomeEnergyAnalytics(userId, homeId, "24H");
         assertThat(res.getSummary().getTotalDeviceCount()).isEqualTo(3);
 
-        verify(histRepo, org.mockito.Mockito.atLeastOnce()).findLatestBeforeByDeviceIds(anyList(), any());
+        verify(histRepo, org.mockito.Mockito.atLeastOnce()).findLatestEnergySamplesBefore(anyList(), any(), anyList());
         verify(histRepo, org.mockito.Mockito.never())
                 .findFirstByDeviceIdAndChangedAtLessThanOrderByChangedAtDesc(any(), any());
     }
