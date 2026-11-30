@@ -29,11 +29,14 @@ import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 @Slf4j
 @Service
@@ -92,6 +95,49 @@ public class TelemetryServiceImpl implements TelemetryService {
         this(deviceRepository, sensorReadingRepository, edgeNodeRepository, realtimeEventPublisher, null, null, null);
     }
 
+    /** An unchanged value is still persisted once per this interval, as a keep-alive row. */
+    static final Duration DUPLICATE_KEEPALIVE = Duration.ofMinutes(15);
+
+    private final Map<String, OffsetDateTime> lastPersistedReadingAt = new ConcurrentHashMap<>();
+
+    private static String readingKey(Device device, TelemetryPayload payload) {
+        return device.getId() + "|" + payload.getMetricType();
+    }
+
+    boolean isDuplicateReading(Device device, TelemetryPayload payload, OffsetDateTime now) {
+        if (device.getId() == null || device.getCurrentState() == null) {
+            return false;
+        }
+        Object previous = device.getCurrentState().get(payload.getMetricType());
+        if (previous == null) {
+            return false;
+        }
+        try {
+            if (new BigDecimal(previous.toString()).compareTo(payload.getValue()) != 0) {
+                return false;
+            }
+        } catch (NumberFormatException e) {
+            return false;
+        }
+        OffsetDateTime lastPersisted = lastPersistedReadingAt.get(readingKey(device, payload));
+        // Unknown (e.g. right after a restart): treat as duplicate and start the keep-alive clock now.
+        if (lastPersisted == null) {
+            lastPersistedReadingAt.put(readingKey(device, payload), now);
+            return true;
+        }
+        return Duration.between(lastPersisted, now).compareTo(DUPLICATE_KEEPALIVE) < 0;
+    }
+
+    private void markOnline(Device device, OffsetDateTime now) {
+        device.setStatus(DeviceStatus.ONLINE);
+        device.setLastSeen(now);
+        deviceRepository.save(device);
+        if (device.getNode() != null && device.getNode().getStatus() != EdgeNodeStatus.ONLINE) {
+            device.getNode().setStatus(EdgeNodeStatus.ONLINE);
+            edgeNodeRepository.save(device.getNode());
+        }
+    }
+
     @Override
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void processTelemetry(String topic, TelemetryPayload payload) {
@@ -113,6 +159,21 @@ public class TelemetryServiceImpl implements TelemetryService {
         // 2. Persist SensorReading
         if (payload.getValue() != null && payload.getMetricType() != null) {
             OffsetDateTime now = OffsetDateTime.now();
+
+            // 2a. Skip a reading identical to the last known value (sensor heartbeats).
+            //     Liveness and energy integration are still updated; one keep-alive row is
+            //     stored every DUPLICATE_KEEPALIVE so charts never go stale.
+            if (isDuplicateReading(device, payload, now)) {
+                if (energyRollupService != null) {
+                    energyRollupService.recordTelemetryReading(
+                            device, payload.getMetricType(), payload.getValue(), payload.getUnit(), now);
+                }
+                markOnline(device, now);
+                log.debug("Skipped duplicate SensorReading for device [{}] ({}): {}",
+                        device.getName(), payload.getMetricType(), payload.getValue());
+                return;
+            }
+            lastPersistedReadingAt.put(readingKey(device, payload), now);
             SensorReading reading = SensorReading.builder()
                     .device(device)
                     .metricType(payload.getMetricType())
