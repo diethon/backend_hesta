@@ -25,6 +25,7 @@ class AudioGateConfig:
     max_silence_ms: int = 800        # im lặng bao lâu thì coi là kết thúc
     sample_rate: int = 16000         # 16kHz mono (yêu cầu của Whisper)
     chunk_ms: int = 30               # kích thước mỗi chunk đọc từ micro (ms)
+    preroll_ms: int = 400            # giữ lại bao nhiêu ms trước khi phát hiện tiếng nói
 
     @property
     def chunk_size(self) -> int:
@@ -35,6 +36,11 @@ class AudioGateConfig:
     def min_speech_chunks(self) -> int:
         """Số chunk tối thiểu cần có giọng nói để tính là speech."""
         return max(1, self.min_speech_ms // self.chunk_ms)
+
+    @property
+    def preroll_chunks(self) -> int:
+        """Số chunk giữ lại trước khi bắt đầu ghi (mặc định 400ms/30ms = 13)."""
+        return max(1, self.preroll_ms // self.chunk_ms)
 
     @property
     def max_silence_chunks(self) -> int:
@@ -100,9 +106,9 @@ class AudioGate:
         is_speech = rms >= self.config.rms_threshold
 
         if self._state == "waiting":
-            # Luôn giữ 400ms gần nhất (13 chunks)
+            # Luôn giữ preroll_ms gần nhất (mặc định 400ms = 13 chunks)
             self._preroll.append(chunk.copy())
-            if len(self._preroll) > 13:
+            if len(self._preroll) > self.config.preroll_chunks:
                 self._preroll.pop(0)
 
             if is_speech:
@@ -124,6 +130,11 @@ class AudioGate:
                 self._silence_chunk_count += 1
                 if self._silence_chunk_count >= self.config.max_silence_chunks:
                     self._state = "complete"
+
+    def force_complete(self) -> None:
+        """Kết thúc ghi ngay (VD: câu lệnh vượt độ dài tối đa)."""
+        if self._state == "recording":
+            self._state = "complete"
 
     def is_speech_complete(self) -> bool:
         """Kiểm tra đã phát hiện 1 câu nói hoàn chỉnh chưa."""

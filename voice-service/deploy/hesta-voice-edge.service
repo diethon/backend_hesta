@@ -1,0 +1,25 @@
+# systemd USER service (cần phiên người dùng để phát loa Bluetooth qua PulseAudio/PipeWire)
+# Cài:
+#   mkdir -p ~/.config/systemd/user && cp deploy/hesta-voice-edge.service ~/.config/systemd/user/
+#   sửa WorkingDirectory/ExecStart cho đúng đường dẫn trên Pi
+#   loginctl enable-linger $USER          # chạy kể cả khi không đăng nhập
+#   systemctl --user daemon-reload && systemctl --user enable --now hesta-voice-edge
+#   journalctl --user -u hesta-voice-edge -f
+[Unit]
+Description=HESTA Voice Edge (mic USB + wake word "Hesta")
+After=pipewire.service pulseaudio.service sound.target
+
+[Service]
+WorkingDirectory=%h/hesta/backend_hesta/voice-service
+ExecStart=%h/hesta/backend_hesta/voice-service/venv/bin/python run.py --edge
+Restart=always
+RestartSec=3
+# Giới hạn để không lấn fall detection (chỉnh sau khi đo)
+Nice=10
+CPUWeight=50
+MemoryMax=1500M
+Environment=PYTHONUNBUFFERED=1
+Environment=OMP_NUM_THREADS=2
+
+[Install]
+WantedBy=default.target

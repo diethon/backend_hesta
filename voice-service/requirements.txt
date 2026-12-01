@@ -1,4 +1,5 @@
 faster-whisper>=1.0.0
+sherpa-onnx>=1.10.0  # STT offline tiếng Việt Zipformer INT8 (~60ms/câu)
 onnxruntime          # cần cho vad_filter nội bộ của faster-whisper
 rapidfuzz
 pyyaml
