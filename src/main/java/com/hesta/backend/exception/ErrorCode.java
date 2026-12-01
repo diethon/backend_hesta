@@ -168,6 +168,8 @@ public enum ErrorCode {
     CONTRACT_ALREADY_CLAIMED(1754, "Hợp đồng này đã được gắn vào một tài khoản khác", HttpStatus.CONFLICT),
     CONTRACT_LOCKED_AFTER_SIGN(1755, "Hợp đồng đã được ký kết và khóa nội dung, không thể chỉnh sửa", HttpStatus.CONFLICT),
     CONTRACT_HANDOVER_FAILED(1756, "Không thể hoàn tất bàn giao hệ thống cho hợp đồng này", HttpStatus.BAD_REQUEST),
+    CONTRACT_OWNER_ACCOUNT_MISSING(1757, "Khách hàng chưa có tài khoản HESTA. Hãy tạo tài khoản hoặc nhập email Google của khách để làm chủ nhà", HttpStatus.BAD_REQUEST),
+    CONTRACT_OWNER_PASSWORD_INVALID(1758, "Mật khẩu tạm cho tài khoản khách phải có ít nhất 8 ký tự", HttpStatus.BAD_REQUEST),
     MAINTENANCE_ATTACHMENT_LIMIT_EXCEEDED(1739, "Mỗi ticket chỉ được đính kèm tối đa 5 ảnh", HttpStatus.BAD_REQUEST),
     MAINTENANCE_ATTACHMENT_NOT_FOUND(1740, "Ảnh đính kèm không tồn tại hoặc không thuộc quyền sở hữu của bạn", HttpStatus.BAD_REQUEST),
     MAINTENANCE_ATTACHMENT_UPLOAD_FAILED(1741, "Không thể tải ảnh đính kèm lên hệ thống, vui lòng thử lại sau", HttpStatus.BAD_GATEWAY),

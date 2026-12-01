@@ -32,6 +32,10 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class InstallationContractServiceImpl implements InstallationContractService {
 
+    /** Giá trị user_signature_data khi khách ký hợp đồng giấy trực tiếp (không có chữ ký điện tử). */
+    public static final String OFFLINE_SIGNATURE_MARKER = "OFFLINE_PAPER";
+
+
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
     private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
     private static final DateTimeFormatter CODE_YEAR = DateTimeFormatter.ofPattern("yyyy");
@@ -46,6 +50,8 @@ public class InstallationContractServiceImpl implements InstallationContractServ
     private final HomeMemberRepository homeMemberRepository;
     private final RoomRepository roomRepository;
     private final UserRepository userRepository;
+    private final UserPreferenceRepository userPreferenceRepository;
+    private final org.springframework.security.crypto.password.PasswordEncoder passwordEncoder;
     private final CloudinaryService cloudinaryService;
     private final ApplicationEventPublisher eventPublisher;
 
@@ -789,22 +795,162 @@ public class InstallationContractServiceImpl implements InstallationContractServ
             throw new AppException(ErrorCode.CONTRACT_INVALID_STATUS);
         }
 
-        InstallationContractStatus prev = contract.getStatus();
         BigDecimal verifiedAmount = (request != null && request.verifiedAmount() != null)
                 ? request.verifiedAmount().max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP)
                 : contract.getDepositAmount();
 
-        if (request != null && trimToNull(request.referenceCode()) != null) {
-            contract.setDepositReferenceCode(trimToNull(request.referenceCode()));
+        applyDepositConfirmation(contract, admin, verifiedAmount,
+                request != null ? request.paymentMethod() : null,
+                request != null ? request.referenceCode() : null,
+                request != null ? request.note() : null);
+
+        InstallationContract saved = contractRepository.save(contract);
+        notifyDepositConfirmed(saved, verifiedAmount);
+        return ContractDetailResponse.from(saved);
+    }
+
+    @Override
+    @Transactional
+    public ContractDetailResponse recordOfflineSigning(UUID adminId, UUID contractId, OfflineSignRequest request) {
+        User admin = requireUser(adminId);
+        InstallationContract contract = requireContract(contractId);
+
+        if (contract.getStatus() != InstallationContractStatus.QUOTED) {
+            throw new AppException(ErrorCode.CONTRACT_INVALID_STATUS);
+        }
+        if (contract.getItems().isEmpty()) {
+            throw new AppException(ErrorCode.CONTRACT_INVALID_REQUEST);
+        }
+
+        InstallationContractStatus prev = contract.getStatus();
+        OffsetDateTime now = OffsetDateTime.now();
+        String signer = request.signerName().trim();
+
+        contract.setUserSignatureName(signer);
+        String signature = trimToNull(request.signatureData());
+        if (signature != null && !signature.startsWith("data:image/")) {
+            throw new AppException(ErrorCode.CONTRACT_INVALID_REQUEST);
+        }
+        contract.setUserSignatureData(signature != null ? signature : OFFLINE_SIGNATURE_MARKER);
+        contract.setUserSignedAt(now);
+        contract.setUserSignedIp(null);
+        if (contract.getAdminSignedAt() == null) {
+            contract.setAdminSignedBy(admin);
+            contract.setAdminSignedName(resolveDisplayName(admin));
+            contract.setAdminSignedAt(now);
+        }
+
+        boolean noDepositRequired = contract.getDepositAmount() == null
+                || contract.getDepositAmount().compareTo(BigDecimal.ZERO) <= 0;
+        InstallationContractStatus afterSign = noDepositRequired
+                ? InstallationContractStatus.DEPOSIT_CONFIRMED
+                : InstallationContractStatus.AWAITING_DEPOSIT;
+        contract.setStatus(afterSign);
+
+        contract.addEvent(InstallationContractEvent.builder()
+                .actor(admin)
+                .actorName(resolveDisplayName(admin))
+                .actorRole(ContractActorRole.ADMIN)
+                .eventType(ContractEventType.SIGNED)
+                .fromStatus(prev)
+                .toStatus(afterSign)
+                .message(String.format("Khách hàng %s đã ký hợp đồng giấy v%d trực tiếp với HESTA (Admin %s ghi nhận).",
+                        signer, contract.getContractVersion(), resolveDisplayName(admin)))
+                .metadata(Map.of(
+                        "contractVersion", contract.getContractVersion(),
+                        "signMode", "OFFLINE"
+                ))
+                .build());
+
+        BigDecimal collected = null;
+        if (!noDepositRequired && Boolean.TRUE.equals(request.depositReceived())) {
+            collected = request.depositAmount() != null
+                    ? request.depositAmount().max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP)
+                    : contract.getDepositAmount();
+            applyDepositConfirmation(contract, admin, collected,
+                    request.paymentMethod(), request.referenceCode(), request.note());
+        }
+
+        InstallationContract saved = contractRepository.save(contract);
+
+        if (collected != null) {
+            notifyDepositConfirmed(saved, collected);
+        } else {
+            notifyCustomer(
+                    saved,
+                    "Đã ghi nhận hợp đồng ký trực tiếp — " + saved.getCode(),
+                    noDepositRequired
+                            ? "HESTA đã ghi nhận hợp đồng bạn ký trực tiếp và sẽ sớm lên lịch lắp đặt."
+                            : String.format("HESTA đã ghi nhận hợp đồng bạn ký trực tiếp. Khoản đặt cọc %s đ có thể nộp tiền mặt cho nhân viên hoặc chuyển khoản.",
+                                    formatVnd(saved.getDepositAmount())),
+                    NotificationPriority.HIGH
+            );
+        }
+
+        return ContractDetailResponse.from(saved);
+    }
+
+    @Override
+    @Transactional
+    public ContractDetailResponse attachOfflineSignature(UUID adminId, UUID contractId, AttachOfflineSignatureRequest request) {
+        User admin = requireUser(adminId);
+        InstallationContract contract = requireContract(contractId);
+
+        if (!OFFLINE_SIGNATURE_MARKER.equals(contract.getUserSignatureData())) {
+            // Chỉ bổ sung cho hợp đồng ký trực tiếp chưa có ảnh chữ ký; không ghi đè chữ ký điện tử đã có.
+            throw new AppException(ErrorCode.CONTRACT_INVALID_STATUS);
+        }
+        String signature = request.signatureData().trim();
+        if (!signature.startsWith("data:image/")) {
+            throw new AppException(ErrorCode.CONTRACT_INVALID_REQUEST);
+        }
+        contract.setUserSignatureData(signature);
+
+        contract.addEvent(InstallationContractEvent.builder()
+                .actor(admin)
+                .actorName(resolveDisplayName(admin))
+                .actorRole(ContractActorRole.ADMIN)
+                .eventType(ContractEventType.COMMENT)
+                .fromStatus(contract.getStatus())
+                .toStatus(contract.getStatus())
+                .message(String.format("Admin %s đã bổ sung chữ ký tay của khách hàng %s vào hợp đồng.",
+                        resolveDisplayName(admin), contract.getUserSignatureName()))
+                .build());
+
+        return ContractDetailResponse.from(contractRepository.save(contract));
+    }
+
+    /** Ghi nhận HESTA đã thu tiền cọc (chuyển khoản, tiền mặt hoặc hình thức khác) và chuyển sang DEPOSIT_CONFIRMED. */
+    private void applyDepositConfirmation(
+            InstallationContract contract,
+            User admin,
+            BigDecimal verifiedAmount,
+            String paymentMethodRaw,
+            String referenceCode,
+            String noteRaw
+    ) {
+        InstallationContractStatus prev = contract.getStatus();
+        String method = normalizePaymentMethod(paymentMethodRaw);
+
+        if (trimToNull(referenceCode) != null) {
+            contract.setDepositReferenceCode(trimToNull(referenceCode));
+        } else if (!"BANK_TRANSFER".equals(method)) {
+            contract.setDepositReferenceCode(method);
         }
         contract.setDepositVerifiedAmount(verifiedAmount);
         contract.setDepositVerifiedAt(OffsetDateTime.now());
         contract.setDepositVerifiedBy(admin);
         contract.setStatus(InstallationContractStatus.DEPOSIT_CONFIRMED);
 
-        String note = request != null ? trimToNull(request.note()) : null;
-        String msg = String.format("Admin %s đã đối soát tài khoản ngân hàng và xác nhận nhận đặt cọc %s đ.",
-                resolveDisplayName(admin), formatVnd(verifiedAmount));
+        String note = trimToNull(noteRaw);
+        String msg = switch (method) {
+            case "CASH" -> String.format("Admin %s xác nhận đã thu tiền mặt đặt cọc %s đ trực tiếp từ khách hàng.",
+                    resolveDisplayName(admin), formatVnd(verifiedAmount));
+            case "OTHER" -> String.format("Admin %s xác nhận đã nhận đặt cọc %s đ (hình thức khác).",
+                    resolveDisplayName(admin), formatVnd(verifiedAmount));
+            default -> String.format("Admin %s đã đối soát tài khoản ngân hàng và xác nhận nhận đặt cọc %s đ.",
+                    resolveDisplayName(admin), formatVnd(verifiedAmount));
+        };
         if (note != null) {
             msg += " Ghi chú: " + note;
         }
@@ -817,19 +963,88 @@ public class InstallationContractServiceImpl implements InstallationContractServ
                 .fromStatus(prev)
                 .toStatus(InstallationContractStatus.DEPOSIT_CONFIRMED)
                 .message(msg)
+                .metadata(Map.of("paymentMethod", method))
                 .build());
+    }
 
-        InstallationContract saved = contractRepository.save(contract);
-
+    private void notifyDepositConfirmed(InstallationContract saved, BigDecimal amount) {
         notifyCustomer(
                 saved,
                 "Đã xác nhận tiền đặt cọc — " + saved.getCode(),
                 String.format("HESTA đã nhận khoản đặt cọc %s đ và sẵn sàng triển khai lắp đặt theo lịch hẹn.",
-                        formatVnd(verifiedAmount)),
+                        formatVnd(amount)),
                 NotificationPriority.HIGH
         );
+    }
 
-        return ContractDetailResponse.from(saved);
+    /**
+     * Chọn tài khoản chủ nhà khi bàn giao. Khách ký giấy trực tiếp thường chưa có tài khoản,
+     * nên Admin có thể tạo tài khoản hộ (email + mật khẩu tạm) hoặc gán email Google của khách:
+     * lần đầu khách đăng nhập bằng Google, AuthService sẽ tự liên kết theo email.
+     */
+    private User resolveHandoverOwner(InstallationContract contract, HandoverContractRequest request) {
+        String ownerMode = trimToNull(request.ownerMode()) == null
+                ? "CONTRACT_CUSTOMER"
+                : request.ownerMode().trim().toUpperCase();
+
+        if ("CONTRACT_CUSTOMER".equals(ownerMode)) {
+            if (contract.getUser() != null) {
+                return contract.getUser();
+            }
+            return userRepository.findByEmail(contract.getCustomerEmail().trim().toLowerCase())
+                    .orElseThrow(() -> new AppException(ErrorCode.CONTRACT_OWNER_ACCOUNT_MISSING));
+        }
+
+        if (!"NEW_ACCOUNT".equals(ownerMode) && !"GOOGLE_EMAIL".equals(ownerMode)) {
+            throw new AppException(ErrorCode.CONTRACT_INVALID_REQUEST);
+        }
+
+        String email = nonBlankOr(request.ownerEmail(), contract.getCustomerEmail()).trim().toLowerCase();
+        Optional<User> existing = userRepository.findByEmail(email);
+        if (existing.isPresent()) {
+            // Email đã có tài khoản (tự đăng ký hoặc Google): dùng luôn làm chủ nhà, không đổi mật khẩu.
+            return existing.get();
+        }
+
+        boolean withPassword = "NEW_ACCOUNT".equals(ownerMode);
+        String rawPassword = request.ownerPassword() == null ? "" : request.ownerPassword().trim();
+        if (withPassword && rawPassword.length() < 8) {
+            throw new AppException(ErrorCode.CONTRACT_OWNER_PASSWORD_INVALID);
+        }
+
+        User owner = User.builder()
+                .fullName(nonBlankOr(request.ownerFullName(), contract.getCustomerName()).trim())
+                .email(email)
+                .passwordHash(withPassword ? passwordEncoder.encode(rawPassword) : null)
+                .phoneNumber(trimToNull(contract.getCustomerPhone()))
+                .provider(withPassword ? AuthProvider.LOCAL : AuthProvider.GOOGLE)
+                .platformRole(PlatformRole.USER)
+                .status(AccountStatus.ACTIVE)
+                .failedLoginAttempts((short) 0)
+                .build();
+        User saved = userRepository.save(owner);
+
+        userPreferenceRepository.save(UserPreference.builder()
+                .user(saved)
+                .preferredTemperature(new BigDecimal("25.0"))
+                .preferredBrightness((short) 80)
+                .theme("system")
+                .language("vi")
+                .voiceFeedbackEnabled(true)
+                .notificationPreference(NotificationPreference.defaults())
+                .build());
+
+        log.info("Created owner account [{}] ({}) for contract [{}]",
+                email, withPassword ? "LOCAL" : "GOOGLE", contract.getCode());
+        return saved;
+    }
+
+    private static String normalizePaymentMethod(String raw) {
+        String v = raw == null ? "" : raw.trim().toUpperCase();
+        return switch (v) {
+            case "CASH", "OTHER" -> v;
+            default -> "BANK_TRANSFER";
+        };
     }
 
     @Override
@@ -929,13 +1144,9 @@ public class InstallationContractServiceImpl implements InstallationContractServ
             throw new AppException(ErrorCode.CONTRACT_INVALID_STATUS);
         }
 
-        // 1. Resolve Customer account (by user_id or fallback by customer_email)
-        User customer = contract.getUser();
-        if (customer == null) {
-            customer = userRepository.findByEmail(contract.getCustomerEmail())
-                    .orElseThrow(() -> new AppException(ErrorCode.CONTRACT_HANDOVER_FAILED));
-            contract.setUser(customer);
-        }
+        // 1. Resolve the owner account (existing customer, admin-created account, or customer's Google email)
+        User customer = resolveHandoverOwner(contract, request);
+        contract.setUser(customer);
 
         // 2. Create new Home OR link existing Home (e.g., Live Hardware Demo Home)
         String mode = request.mode().trim().toUpperCase();
@@ -1284,6 +1495,11 @@ public class InstallationContractServiceImpl implements InstallationContractServ
             String buildingCondition
     ) {
         List<Map<String, Object>> checklist = new ArrayList<>();
+        if (needs == null || needs.isEmpty()) {
+            // Luồng rút gọn: khách chỉ chọn gói, Admin liên hệ / khảo sát rồi tự chọn thiết bị.
+            checklist.add(checklistRow("chk-general", "Liên hệ khách hàng tư vấn nhu cầu chi tiết và khảo sát mặt bằng thực tế", "GENERAL"));
+            return checklist;
+        }
         Set<String> cats = new HashSet<>();
         for (Map<String, Object> n : needs) {
             Object c = n.get("category");
