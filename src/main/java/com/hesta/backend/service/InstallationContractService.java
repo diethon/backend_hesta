@@ -52,6 +52,10 @@ public interface InstallationContractService {
 
     ContractDetailResponse confirmDeposit(UUID adminId, UUID contractId, ConfirmDepositRequest request);
 
+    ContractDetailResponse recordOfflineSigning(UUID adminId, UUID contractId, OfflineSignRequest request);
+
+    ContractDetailResponse attachOfflineSignature(UUID adminId, UUID contractId, AttachOfflineSignatureRequest request);
+
     ContractDetailResponse rejectDeposit(UUID adminId, UUID contractId, RejectDepositRequest request);
 
     ContractDetailResponse startInstallation(UUID adminId, UUID contractId, StartInstallationRequest request);

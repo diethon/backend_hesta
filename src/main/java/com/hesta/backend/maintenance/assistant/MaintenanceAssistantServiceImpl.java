@@ -550,7 +550,8 @@ public class MaintenanceAssistantServiceImpl implements MaintenanceAssistantServ
                         stringVal(ctx.get("symptomId")),
                         lastBotQuestion,
                         recentTurns,
-                        value
+                        value,
+                        stringVal(ctx.get("deviceName"))
                 ));
 
         if (rawOpt.isEmpty()) {
@@ -633,13 +634,34 @@ public class MaintenanceAssistantServiceImpl implements MaintenanceAssistantServ
                 }
                 yield blocks;
             }
+            case UNLISTED_DEVICE_ISSUE -> {
+                ctx.put("consecutiveClarifies", 0);
+                appendUserNote(ctx, value);
+                recordMetricEvent(conv, "UNLISTED_DEVICE_ISSUE", Map.of("kind", "TEXT"));
+                List<Map<String, Object>> blocks = new ArrayList<>();
+                blocks.add(textBlock(
+                        "Mình đã ghi lại mô tả \"" + truncateForReply(value) + "\". Lỗi này chưa có trong các bước tự kiểm tra cho thiết bị \""
+                                + stringVal(ctx.get("deviceName")) + "\", nên cách nhanh nhất là tạo yêu cầu bảo trì để kỹ thuật viên kiểm tra tận nơi. "
+                                + "Mô tả của bạn sẽ được đính kèm vào yêu cầu.",
+                        "info", true));
+                List<Map<String, Object>> opts = new ArrayList<>();
+                opts.add(quickReplyOption(ACTION_ESCALATE_NOW, "Tạo yêu cầu bảo trì", "primary"));
+                if (conv.getState() == MaintenanceChatState.SELECT_SYMPTOM) {
+                    opts.addAll(symptomQuickReplyOptions(playbook, "OFFLINE".equals(ctx.get("deviceStatus"))));
+                }
+                blocks.add(quickRepliesBlock(opts));
+                yield blocks;
+            }
             case OUT_OF_SCOPE -> {
                 List<Map<String, Object>> blocks = new ArrayList<>();
                 blocks.add(textBlock(
-                        "Mình là trợ lý chẩn đoán thiết bị trong hệ thống Hesta nên chỉ hỗ trợ các vấn đề liên quan đến thiết bị nhà thông minh. Bạn hãy chọn một mục bên dưới để tiếp tục nhé.",
+                        "Câu này có vẻ không liên quan đến sự cố của thiết bị \"" + stringVal(ctx.get("deviceName"))
+                                + "\". Bạn hãy mô tả thiết bị đang bị gì (VD: không bật được, kêu to, kẹt, chạy yếu…), chọn một mục bên dưới, hoặc tạo yêu cầu bảo trì nếu muốn kỹ thuật viên kiểm tra.",
                         "info", true));
                 if (conv.getState() == MaintenanceChatState.SELECT_SYMPTOM) {
-                    blocks.add(symptomQuickReplies(playbook, "OFFLINE".equals(ctx.get("deviceStatus"))));
+                    List<Map<String, Object>> opts = new ArrayList<>(symptomQuickReplyOptions(playbook, "OFFLINE".equals(ctx.get("deviceStatus"))));
+                    opts.add(quickReplyOption(ACTION_ESCALATE_NOW, "Tạo yêu cầu bảo trì", "primary"));
+                    blocks.add(quickRepliesBlock(opts));
                 } else if (conv.getState() == MaintenanceChatState.GUIDED_STEP) {
                     PlaybookDefinition.Symptom symptom = findSymptom(playbook, stringVal(ctx.get("symptomId")));
                     if (symptom != null) {
@@ -1130,6 +1152,12 @@ public class MaintenanceAssistantServiceImpl implements MaintenanceAssistantServ
         }
         blocks.add(summary);
         return blocks;
+    }
+
+    private static String truncateForReply(String text) {
+        if (text == null) return "";
+        String t = text.trim().replaceAll("\\s+", " ");
+        return t.length() <= 80 ? t : t.substring(0, 80) + "…";
     }
 
     private List<Map<String, Object>> handleFreeTextFallback(

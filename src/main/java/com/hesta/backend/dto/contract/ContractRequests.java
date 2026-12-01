@@ -173,6 +173,39 @@ public final class ContractRequests {
             @Size(max = 100)
             String referenceCode,
             @Size(max = 1000)
+            String note,
+            /** CASH | BANK_TRANSFER | OTHER — cách khách nộp cọc (mặc định BANK_TRANSFER). */
+            @Size(max = 30)
+            String paymentMethod
+    ) {
+        public ConfirmDepositRequest(BigDecimal verifiedAmount, String referenceCode, String note) {
+            this(verifiedAmount, referenceCode, note, null);
+        }
+    }
+
+    /**
+     * Admin ghi nhận khách đã ký hợp đồng giấy trực tiếp (không ký điện tử trên hệ thống),
+     * kèm tùy chọn đã thu cọc ngay tại chỗ.
+     */
+    /** Bổ sung ảnh chữ ký cho hợp đồng đã được ghi nhận ký trực tiếp nhưng chưa có chữ ký. */
+    public record AttachOfflineSignatureRequest(
+            @NotBlank(message = "Vui lòng ký tên vào khung chữ ký")
+            String signatureData
+    ) {}
+
+    public record OfflineSignRequest(
+            @NotBlank(message = "Vui lòng nhập tên người ký hợp đồng")
+            @Size(max = 150)
+            String signerName,
+            /** Ảnh chữ ký tay (data:image/png;base64,...) khách ký trên màn hình của nhân viên. */
+            String signatureData,
+            Boolean depositReceived,
+            BigDecimal depositAmount,
+            @Size(max = 30)
+            String paymentMethod,
+            @Size(max = 100)
+            String referenceCode,
+            @Size(max = 1000)
             String note
     ) {}
 
@@ -210,6 +243,26 @@ public final class ContractRequests {
             String homeName,
             String homeAddress,
             String handoverNote,
-            List<HandoverDeviceInput> devices
-    ) {}
+            List<HandoverDeviceInput> devices,
+            /**
+             * Chủ nhà nhận bàn giao:
+             * CONTRACT_CUSTOMER (mặc định) = tài khoản đã gắn với hợp đồng / trùng email khách;
+             * NEW_ACCOUNT = Admin tạo tài khoản email + mật khẩu tạm cho khách;
+             * GOOGLE_EMAIL = gán email Google khách cung cấp, khách đăng nhập bằng Google là vào được nhà.
+             */
+            @Size(max = 30)
+            String ownerMode,
+            @Email(message = "Email chủ nhà không hợp lệ")
+            @Size(max = 150)
+            String ownerEmail,
+            @Size(max = 150)
+            String ownerFullName,
+            @Size(max = 100)
+            String ownerPassword
+    ) {
+        public HandoverContractRequest(String mode, UUID existingHomeId, String homeName, String homeAddress,
+                                       String handoverNote, List<HandoverDeviceInput> devices) {
+            this(mode, existingHomeId, homeName, homeAddress, handoverNote, devices, null, null, null, null);
+        }
+    }
 }
