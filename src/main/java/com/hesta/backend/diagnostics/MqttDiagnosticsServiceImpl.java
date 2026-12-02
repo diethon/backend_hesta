@@ -544,6 +544,9 @@ public class MqttDiagnosticsServiceImpl implements MqttDiagnosticsService {
             Runnable cascade = () -> {
                 List<com.hesta.backend.entity.Device> devices = deviceRepository.findByNodeIdOrNodeCode(node.getId(), node.getNodeCode());
                 for (com.hesta.backend.entity.Device dev : devices) {
+                    // Thiết bị UNCLAIMED (admin vừa tạo QR, chưa ai thêm vào nhà) không được đổi trạng thái theo node,
+                    // nếu không resolve/claim QR sẽ báo nhầm "Thiết bị này đã được thêm vào hệ thống".
+                    if (dev.getStatus() == com.hesta.backend.enums.DeviceStatus.UNCLAIMED) continue;
                     if (dev.getStatus() != newStatus) {
                         dev.setStatus(newStatus);
                         dev.setLastSeen(OffsetDateTime.now());

@@ -119,6 +119,21 @@ class MqttMessageReceiverTest {
     }
 
     @Test
+    void pcAgentEventFromDeviceWithoutNodeIsRoutedToComputerAgentService() {
+        com.hesta.backend.service.ComputerAgentEventService pcEvents =
+                mock(com.hesta.backend.service.ComputerAgentEventService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(receiver, "computerAgentEventService", pcEvents);
+        UUID deviceId = UUID.randomUUID();
+
+        receiver.handleMessage(MessageBuilder.withPayload("{\"source\":\"PC_AGENT\",\"type\":\"PC_ON\",\"user\":\"Bin\"}")
+                .setHeader(MqttHeaders.RECEIVED_TOPIC, "hesta/nodes/unknown/devices/" + deviceId + "/event")
+                .build());
+
+        verify(pcEvents).handleAgentEvent(eq(deviceId), argThat(event ->
+                "PC_ON".equals(event.get("type")) && "Bin".equals(event.get("user"))));
+    }
+
+    @Test
     void motionZeroReadingIgnoresStaleSavedMotionState() {
         SecurityEventService securityEvents = mock(SecurityEventService.class);
         org.springframework.test.util.ReflectionTestUtils.setField(receiver, "securityEventService", securityEvents);
