@@ -2,6 +2,7 @@ import math
 import re
 from datetime import datetime, timedelta
 from typing import Dict, Any, List, Optional, Tuple
+from zoneinfo import ZoneInfo
 import numpy as np
 import pandas as pd
 import psycopg2
@@ -250,11 +251,15 @@ FEATURE_COLUMNS = [
 
 
 def user_actions(df: pd.DataFrame) -> pd.DataFrame:
-    """Power actions a person made (app, web, voice, wall switch): the ground truth for habits."""
+    """Power actions a person made (app, web, voice, wall switch) on finished days: the ground truth for habits.
+    Today is left out: one tap this morning would make it an active day on which every habit still to come
+    counts as missed (19/21 -> 19/22 drops a suggestion under 0.80)."""
     if df.empty:
         return df
+    today = datetime.now(ZoneInfo(settings.TIMEZONE)).date()
     return df[
-        (df['event_type'] == 'DEVICE_ACTION')
+        (df['occurred_at'].dt.date < today)
+        & (df['event_type'] == 'DEVICE_ACTION')
         & (df['action'].isin(ACTION_LABELS))
         & (df['device_id'].notna())
         & (df['event_source'].astype(str).str.upper().isin(HUMAN_SOURCES))
