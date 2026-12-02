@@ -46,6 +46,7 @@ class EdgeConfig:
     """Map từ voice_config.yaml mục 'edge'."""
     server_url: str = "http://127.0.0.1:8001"
     home_id: str = ""
+    user_id: str = ""                           # ID chủ nhà cho lệnh từ mic Pi (HESTA_USER_ID trong .env)
     # Lệnh kép + thiết bị offline: backend chờ thiết bị phản hồi (~6s/lệnh con) → cần dư thời gian
     request_timeout_s: float = 15.0
     # Viết "Hét ta" để TTS đọc đúng (viết "Hesta" bị đọc thành "hé gờ ta"). Chọn ngẫu nhiên mỗi lần.
@@ -186,19 +187,24 @@ def decode_audio_data(data_uri: str | None) -> bytes:
 # --------------------------------------------------------------------------- #
 
 class VoiceServerClient:
-    def __init__(self, base_url: str, timeout_s: float, http: Any = None):
+    def __init__(self, base_url: str, timeout_s: float, http: Any = None, user_id: str = ""):
         if http is None:
             import httpx
             http = httpx.Client(base_url=base_url.rstrip("/"), timeout=timeout_s)
         self._http = http
+        self._user_id = user_id
         self._headers = {}
         api_key = os.environ.get("VOICE_API_KEY", "")
         if api_key:
             self._headers["X-API-Key"] = api_key
+        if user_id:
+            self._headers["X-User-Id"] = user_id
 
     def process(self, text: str, home_id: str = "") -> dict:
-        r = self._http.post("/api/voice/process", json={"text": text, "homeId": home_id, "fuzzySnap": True},
-                            headers=self._headers)
+        payload: dict[str, Any] = {"text": text, "homeId": home_id, "fuzzySnap": True}
+        if self._user_id:
+            payload["userId"] = self._user_id
+        r = self._http.post("/api/voice/process", json=payload, headers=self._headers)
         r.raise_for_status()
         return r.json()
 
@@ -588,6 +594,8 @@ def build_configs(raw: dict) -> dict:
     edge_cfg = _dataclass_from(EdgeConfig, edge_raw)
     if not edge_cfg.home_id:
         edge_cfg.home_id = os.environ.get("HESTA_HOME_ID", "")
+    if not edge_cfg.user_id:
+        edge_cfg.user_id = os.environ.get("HESTA_USER_ID", "")
     wake_cfg = _dataclass_from(WakeWordConfig, wake_raw)
     mic_cfg = _dataclass_from(MicConfig, edge_raw.get("mic"))
     gate_raw = {**(raw.get("audio_gate", {}) or {}), **(edge_raw.get("audio_gate", {}) or {})}
@@ -650,7 +658,7 @@ def main(config_path: str | Path, save_audio: str = "") -> None:
         with cpu_affinity(edge_cfg.command_cpu_cores):
             command_stt.load_model()
 
-    client = VoiceServerClient(edge_cfg.server_url, edge_cfg.request_timeout_s)
+    client = VoiceServerClient(edge_cfg.server_url, edge_cfg.request_timeout_s, user_id=edge_cfg.user_id)
     player = Player(edge_cfg.player_cmd)
 
     try:

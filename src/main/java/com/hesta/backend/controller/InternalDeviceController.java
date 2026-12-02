@@ -88,7 +88,8 @@ public class InternalDeviceController {
             homeAuthorizationService.requireDeviceAccess(resolvedUserId, deviceId, AccessLevel.CONTROL);
         } else {
             // Unauthenticated voice command: verify target home does NOT have any CUSTOM member
-            Device device = deviceRepository.findById(deviceId)
+            // Dùng findByIdWithNode (FETCH room.home + node.home) để tránh LazyInitializationException khi open-in-view=false
+            Device device = deviceRepository.findByIdWithNode(deviceId)
                     .orElseThrow(() -> new AppException(ErrorCode.DEVICE_NOT_FOUND));
 
             if (device.getHome() != null) {

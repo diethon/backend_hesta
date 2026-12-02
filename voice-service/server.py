@@ -495,8 +495,8 @@ async def process_voice_command(
     if not text:
         raise HTTPException(status_code=400, detail="Text command is empty")
 
-    req_home_id = request.homeId or pipeline.home_id
-    user_id = request.userId or (x_user_id or "")
+    req_home_id = request.homeId or pipeline.home_id or os.environ.get("HESTA_HOME_ID", "")
+    user_id = request.userId or (x_user_id or "") or os.environ.get("HESTA_USER_ID", "")
 
     logger.info("Processing command: '%s' (homeId=%s, userId=%s)", text, req_home_id, user_id or "anonymous")
 
