@@ -1,16 +1,20 @@
 package com.hesta.backend.service.impl;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.ObjectReader;
 import com.hesta.backend.cache.HestaCacheService;
 import com.hesta.backend.dto.command.DeviceStateChangedEvent;
 import com.hesta.backend.dto.response.*;
 import com.hesta.backend.energy.EnergyPowerCalculator;
 import com.hesta.backend.entity.Device;
 import com.hesta.backend.entity.DeviceEnergyRollup;
-import com.hesta.backend.entity.DeviceStateHistory;
 import com.hesta.backend.enums.DeviceStatus;
 import com.hesta.backend.repository.DeviceEnergyRollupRepository;
 import com.hesta.backend.repository.DeviceRepository;
 import com.hesta.backend.repository.DeviceStateHistoryRepository;
+import com.hesta.backend.repository.DeviceStateHistoryRepository.EnergyHistoryRow;
 import com.hesta.backend.exception.AppException;
 import com.hesta.backend.exception.ErrorCode;
 import com.hesta.backend.service.EnergyAnalyticsService;
@@ -28,6 +32,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
@@ -73,6 +78,8 @@ public class EnergyAnalyticsServiceImpl implements EnergyAnalyticsService {
 
     private static final String HOME_ANALYTICS_NAMESPACE = "energy:home";
     private static final String DEVICE_ANALYTICS_NAMESPACE = "energy:device";
+    private static final ObjectReader HISTORY_STATE_READER = new ObjectMapper()
+            .readerFor(new TypeReference<Map<String, Object>>() {});
 
     // Fast Cache TTL (30 seconds)
     private static final long CACHE_TTL_MILLIS = 30_000L;
@@ -109,7 +116,7 @@ public class EnergyAnalyticsServiceImpl implements EnergyAnalyticsService {
             fallbackExecution = true)
     @org.springframework.core.annotation.Order(org.springframework.core.Ordered.HIGHEST_PRECEDENCE)
     public void onDeviceStateChanged(DeviceStateChangedEvent event) {
-        if (event == null) return;
+        if (event == null || !event.invalidatesEnergyCache()) return;
         UUID homeId = event.homeId();
         UUID deviceId = (event.payload() != null) ? event.payload().deviceId() : null;
         evictHomeAndDeviceCache(homeId, deviceId);
@@ -193,21 +200,21 @@ public class EnergyAnalyticsServiceImpl implements EnergyAnalyticsService {
                 rawDeviceIds.add(device.getId());
             }
         }
-        Map<UUID, DeviceStateHistory> rawLastBefore = loadLatestBeforeMap(rawDeviceIds, from);
-        Map<UUID, DeviceStateHistory> tailLastBefore = loadLatestBeforeMap(rollupDeviceIds, liveTailFrom);
-        List<DeviceStateHistory> histories = new ArrayList<>();
+        Map<UUID, EnergyHistorySample> rawLastBefore = loadLatestBeforeMap(rawDeviceIds, from);
+        Map<UUID, EnergyHistorySample> tailLastBefore = loadLatestBeforeMap(rollupDeviceIds, liveTailFrom);
+        List<EnergyHistorySample> histories = new ArrayList<>();
         if (!rawDeviceIds.isEmpty()) {
-            histories.addAll(historyRepository.findByDeviceIdsAndChangedAtBetween(rawDeviceIds, from, now));
+            histories.addAll(loadEnergyHistory(rawDeviceIds, from, now));
         }
         if (!rollupDeviceIds.isEmpty()) {
             // Carry the last transition in the reporting period into the live hour.
             tailLastBefore.values().stream()
-                    .filter(h -> !h.getChangedAt().isBefore(from))
+                    .filter(h -> !h.changedAt().isBefore(from))
                     .forEach(histories::add);
-            histories.addAll(historyRepository.findByDeviceIdsAndChangedAtBetween(rollupDeviceIds, liveTailFrom, now));
+            histories.addAll(loadEnergyHistory(rollupDeviceIds, liveTailFrom, now));
         }
-        Map<UUID, List<DeviceStateHistory>> historyByDevice = histories.stream()
-                .collect(Collectors.groupingBy(h -> h.getDevice().getId()));
+        Map<UUID, List<EnergyHistorySample>> historyByDevice = histories.stream()
+                .collect(Collectors.groupingBy(EnergyHistorySample::deviceId));
 
         double totalHomeKwh = 0.0;
         double currentHourHomeKwh = 0.0;
@@ -217,7 +224,7 @@ public class EnergyAnalyticsServiceImpl implements EnergyAnalyticsService {
         List<ActiveEnergySegment> allHomeSegments = new ArrayList<>();
 
         for (Device device : devices) {
-            List<DeviceStateHistory> deviceHistories = historyByDevice.getOrDefault(device.getId(), Collections.emptyList());
+            List<EnergyHistorySample> deviceHistories = historyByDevice.getOrDefault(device.getId(), Collections.emptyList());
             List<DeviceEnergyRollup> devRollups = rollupsByDevice.getOrDefault(device.getId(), Collections.emptyList());
 
             DeviceEnergyResult devResult;
@@ -297,12 +304,12 @@ public class EnergyAnalyticsServiceImpl implements EnergyAnalyticsService {
                 .map(Device::getId)
                 .filter(id -> prevRollupsByDevice.getOrDefault(id, Collections.emptyList()).isEmpty())
                 .toList();
-        Map<UUID, List<DeviceStateHistory>> prevHistoryByDevice = Collections.emptyMap();
-        Map<UUID, DeviceStateHistory> prevLastBefore = Collections.emptyMap();
+        Map<UUID, List<EnergyHistorySample>> prevHistoryByDevice = Collections.emptyMap();
+        Map<UUID, EnergyHistorySample> prevLastBefore = Collections.emptyMap();
         if (!prevFallbackDeviceIds.isEmpty()) {
-            prevHistoryByDevice = historyRepository.findByDeviceIdsAndChangedAtBetween(prevFallbackDeviceIds, prevFrom, from)
+            prevHistoryByDevice = loadEnergyHistory(prevFallbackDeviceIds, prevFrom, from)
                     .stream()
-                    .collect(Collectors.groupingBy(h -> h.getDevice().getId()));
+                    .collect(Collectors.groupingBy(EnergyHistorySample::deviceId));
             prevLastBefore = loadLatestBeforeMap(prevFallbackDeviceIds, prevFrom);
         }
         double prevTotalHomeKwh = 0.0;
@@ -315,7 +322,7 @@ public class EnergyAnalyticsServiceImpl implements EnergyAnalyticsService {
                     }
                 }
             } else {
-                List<DeviceStateHistory> devHistories = prevHistoryByDevice.getOrDefault(device.getId(), Collections.emptyList());
+                List<EnergyHistorySample> devHistories = prevHistoryByDevice.getOrDefault(device.getId(), Collections.emptyList());
                 prevTotalHomeKwh += calculateDeviceEnergy(device, devHistories, prevFrom, from, prevLastBefore).kwh;
             }
         }
@@ -389,20 +396,25 @@ public class EnergyAnalyticsServiceImpl implements EnergyAnalyticsService {
         OffsetDateTime from = resolveStartTime(now, normPeriod);
         OffsetDateTime currentHourStart = now.truncatedTo(ChronoUnit.HOURS);
 
-        List<DeviceStateHistory> histories = historyRepository
-                .findByDeviceIdAndChangedAtBetweenOrderByChangedAtAsc(deviceId, from, now);
-
         List<DeviceEnergyRollup> devRollups = (rollupRepository != null && from.isBefore(currentHourStart))
                 ? rollupRepository.findByDeviceIdAndBucketStartGreaterThanEqualAndBucketStartLessThanOrderByBucketStartAsc(
                         deviceId, from, currentHourStart)
                 : Collections.emptyList();
 
+        List<UUID> deviceIds = List.of(deviceId);
         DeviceEnergyResult result;
         if (!devRollups.isEmpty() && from.isBefore(currentHourStart)) {
-            DeviceEnergyResult tailResult = calculateDeviceEnergy(device, histories, currentHourStart, now);
+            Map<UUID, EnergyHistorySample> lastBefore = loadLatestBeforeMap(deviceIds, currentHourStart);
+            List<EnergyHistorySample> histories = new ArrayList<>();
+            EnergyHistorySample carry = lastBefore.get(deviceId);
+            if (carry != null && !carry.changedAt().isBefore(from)) {
+                histories.add(carry);
+            }
+            histories.addAll(loadEnergyHistory(deviceIds, currentHourStart, now));
+            DeviceEnergyResult tailResult = calculateDeviceEnergy(device, histories, currentHourStart, now, lastBefore);
             result = mergeRollupsAndLiveTail(device, devRollups, tailResult);
         } else {
-            result = calculateDeviceEnergy(device, histories, from, now);
+            result = calculateDeviceEnergy(device, loadEnergyHistory(deviceIds, from, now), from, now, null);
         }
 
         DeviceEnergyBreakdown breakdown = DeviceEnergyBreakdown.builder()
@@ -528,35 +540,44 @@ public class EnergyAnalyticsServiceImpl implements EnergyAnalyticsService {
         return new DeviceEnergyResult(totalKwh, totalOnHours, tailResult.isOnNow, tailResult.baseWattage, segments);
     }
 
-    private Map<UUID, DeviceStateHistory> loadLatestBeforeMap(List<UUID> deviceIds, OffsetDateTime beforeTime) {
-        if (deviceIds == null || deviceIds.isEmpty()) {
+    private record EnergyHistorySample(UUID deviceId, OffsetDateTime changedAt,
+                                       Map<String, Object> previousState, Map<String, Object> newState) {}
+
+    private List<EnergyHistorySample> loadEnergyHistory(List<UUID> deviceIds, OffsetDateTime from, OffsetDateTime to) {
+        return historyRepository.findEnergySamplesInWindow(deviceIds, from, to, EnergyPowerCalculator.HISTORY_STATE_KEYS)
+                .stream()
+                .map(EnergyAnalyticsServiceImpl::toEnergyHistorySample)
+                .toList();
+    }
+
+    private Map<UUID, EnergyHistorySample> loadLatestBeforeMap(List<UUID> deviceIds, OffsetDateTime beforeTime) {
+        if (deviceIds.isEmpty()) {
             return Collections.emptyMap();
         }
-        List<DeviceStateHistory> list = historyRepository.findLatestBeforeByDeviceIds(deviceIds, beforeTime);
-        if (list == null || list.isEmpty()) {
-            return Collections.emptyMap();
+        return historyRepository.findLatestEnergySamplesBefore(deviceIds, beforeTime, EnergyPowerCalculator.HISTORY_STATE_KEYS)
+                .stream()
+                .map(EnergyAnalyticsServiceImpl::toEnergyHistorySample)
+                .collect(Collectors.toMap(EnergyHistorySample::deviceId, sample -> sample));
+    }
+
+    private static EnergyHistorySample toEnergyHistorySample(EnergyHistoryRow row) {
+        try {
+            return new EnergyHistorySample(
+                    row.getDeviceId(),
+                    row.getChangedAt().atOffset(ZoneOffset.UTC),
+                    row.getPreviousState() == null ? null : HISTORY_STATE_READER.readValue(row.getPreviousState()),
+                    row.getNewState() == null ? null : HISTORY_STATE_READER.readValue(row.getNewState()));
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Could not decode energy history state", e);
         }
-        Map<UUID, DeviceStateHistory> result = new HashMap<>();
-        for (DeviceStateHistory h : list) {
-            if (h.getDevice() != null && h.getDevice().getId() != null) {
-                result.merge(h.getDevice().getId(), h, (a, b) ->
-                        (a.getChangedAt() != null && b.getChangedAt() != null && b.getChangedAt().isAfter(a.getChangedAt())) ? b : a);
-            }
-        }
-        return result;
     }
 
     /**
      * Thuật toán Tích Phân Số (Riemann Sum Integration) trên Timeline lịch sử trạng thái
      */
-    private DeviceEnergyResult calculateDeviceEnergy(Device device, List<DeviceStateHistory> histories,
-                                                     OffsetDateTime startTime, OffsetDateTime endTime) {
-        return calculateDeviceEnergy(device, histories, startTime, endTime, null);
-    }
-
-    private DeviceEnergyResult calculateDeviceEnergy(Device device, List<DeviceStateHistory> histories,
+    private DeviceEnergyResult calculateDeviceEnergy(Device device, List<EnergyHistorySample> histories,
                                                      OffsetDateTime startTime, OffsetDateTime endTime,
-                                                     Map<UUID, DeviceStateHistory> preloadedLastBefore) {
+                                                     Map<UUID, EnergyHistorySample> preloadedLastBefore) {
         int baseWattage = EnergyPowerCalculator.resolveBaseWattage(device);
         boolean isOffline = device.getStatus() == DeviceStatus.OFFLINE
                 || device.getStatus() == DeviceStatus.UNKNOWN;
@@ -574,19 +595,24 @@ public class EnergyAnalyticsServiceImpl implements EnergyAnalyticsService {
             return new DeviceEnergyResult(0.0, 0.0, isCurrentlyOn, baseWattage, Collections.emptyList());
         }
 
+        Map<String, Object> firstPreviousState = histories.isEmpty() ? null : histories.getFirst().previousState();
+        EnergyHistorySample lastBefore = null;
+        if (firstPreviousState == null && (!histories.isEmpty() || isCurrentlyOn)) {
+            Map<UUID, EnergyHistorySample> lastBeforeByDevice = preloadedLastBefore != null
+                    ? preloadedLastBefore
+                    : loadLatestBeforeMap(List.of(device.getId()), startTime);
+            lastBefore = lastBeforeByDevice.get(device.getId());
+        }
+
         if (histories.isEmpty()) {
             if (isCurrentlyOn) {
-                Optional<DeviceStateHistory> lastBefore = preloadedLastBefore != null
-                        ? Optional.ofNullable(preloadedLastBefore.get(device.getId()))
-                        : historyRepository.findFirstByDeviceIdAndChangedAtLessThanOrderByChangedAtDesc(device.getId(), startTime);
-
                 OffsetDateTime onSince = startTime;
                 Map<String, Object> stateMap = device.getCurrentState();
 
-                if (lastBefore.isPresent()) {
-                    if (EnergyPowerCalculator.isStateOn(device, lastBefore.get().getNewState())) {
+                if (lastBefore != null) {
+                    if (EnergyPowerCalculator.isStateOn(device, lastBefore.newState())) {
                         onSince = startTime;
-                        stateMap = lastBefore.get().getNewState();
+                        stateMap = lastBefore.newState();
                     } else {
                         OffsetDateTime updatedVn = EnergyPowerCalculator.toVn(device.getUpdatedAt());
                         onSince = (updatedVn != null && updatedVn.isAfter(startTime))
@@ -618,26 +644,14 @@ public class EnergyAnalyticsServiceImpl implements EnergyAnalyticsService {
         Map<String, Object> currentActiveState;
         boolean currentStateIsOn;
 
-        if (histories.get(0).getPreviousState() != null && !histories.get(0).getPreviousState().isEmpty()) {
-            currentActiveState = histories.get(0).getPreviousState();
-            currentStateIsOn = EnergyPowerCalculator.isStateOn(device, currentActiveState);
-        } else {
-            Optional<DeviceStateHistory> lastBefore = preloadedLastBefore != null
-                    ? Optional.ofNullable(preloadedLastBefore.get(device.getId()))
-                    : historyRepository.findFirstByDeviceIdAndChangedAtLessThanOrderByChangedAtDesc(device.getId(), startTime);
-            if (lastBefore.isPresent() && lastBefore.get().getNewState() != null) {
-                currentActiveState = lastBefore.get().getNewState();
-                currentStateIsOn = EnergyPowerCalculator.isStateOn(device, currentActiveState);
-            } else {
-                currentActiveState = Collections.emptyMap();
-                currentStateIsOn = false;
-            }
-        }
+        currentActiveState = firstPreviousState != null ? firstPreviousState
+                : lastBefore != null ? lastBefore.newState() : null;
+        currentStateIsOn = EnergyPowerCalculator.isStateOn(device, currentActiveState);
 
-        for (DeviceStateHistory record : histories) {
-            OffsetDateTime recordTime = EnergyPowerCalculator.toVn(record.getChangedAt());
+        for (EnergyHistorySample record : histories) {
+            OffsetDateTime recordTime = EnergyPowerCalculator.toVn(record.changedAt());
             if (recordTime.isBefore(cursorTime)) {
-                currentActiveState = record.getNewState();
+                currentActiveState = record.newState();
                 currentStateIsOn = EnergyPowerCalculator.isStateOn(device, currentActiveState);
                 continue;
             }
@@ -654,7 +668,7 @@ public class EnergyAnalyticsServiceImpl implements EnergyAnalyticsService {
             }
 
             cursorTime = recordTime;
-            currentActiveState = record.getNewState();
+            currentActiveState = record.newState();
             currentStateIsOn = EnergyPowerCalculator.isStateOn(device, currentActiveState);
         }
 

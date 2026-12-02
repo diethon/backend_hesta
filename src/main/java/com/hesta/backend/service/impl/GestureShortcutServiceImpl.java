@@ -1,8 +1,10 @@
 package com.hesta.backend.service.impl;
 
+import com.hesta.backend.dto.request.GestureSettingsUpdateRequest;
 import com.hesta.backend.dto.request.GestureShortcutItemRequest;
 import com.hesta.backend.dto.request.GestureShortcutsUpdateRequest;
 import com.hesta.backend.dto.response.GestureCatalogResponse;
+import com.hesta.backend.dto.response.GestureSettingsResponse;
 import com.hesta.backend.dto.response.GestureShortcutItemResponse;
 import com.hesta.backend.dto.response.GestureTargetsResponse;
 import com.hesta.backend.dto.response.HomeGestureShortcutsResponse;
@@ -28,7 +30,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -42,6 +46,17 @@ import java.util.function.Supplier;
 public class GestureShortcutServiceImpl implements GestureShortcutService {
     /** home_gesture_bindings.context of the row that holds the shortcuts. */
     static final String SHORTCUTS_CONTEXT = "SHORTCUTS";
+    /**
+     * home_gesture_bindings.context of the row that holds the gesture settings, kept in the same JSON shape
+     * (no new table): {@code {"IDLE_TIMEOUT_SECONDS": {"action": "SET", "target": "60"},
+     * "DISABLED_DEVICE:<uuid>": {"action": "DISABLED", "target": "<uuid>"}}}.
+     */
+    static final String SETTINGS_CONTEXT = "SETTINGS";
+    static final String IDLE_TIMEOUT_KEY = "IDLE_TIMEOUT_SECONDS";
+    static final String DISABLED_DEVICE_PREFIX = "DISABLED_DEVICE:";
+    /** Without a setting, gesture control turns itself off after 60 s without any recognized gesture. */
+    public static final int DEFAULT_IDLE_TIMEOUT_SECONDS = 60;
+    static final int MAX_IDLE_TIMEOUT_SECONDS = 3600;
 
     private final HomeAuthorizationService authorizationService;
     private final HomeGestureBindingRepository bindingRepository;
@@ -129,7 +144,8 @@ public class GestureShortcutServiceImpl implements GestureShortcutService {
                         d.getRoom() != null ? d.getRoom().getId() : null,
                         d.getRoom() != null ? d.getRoom().getName() : null,
                         d.getNode() != null ? d.getNode().getId() : null,
-                        index.defaultDevices().contains(d.getId())))
+                        index.defaultDevices().contains(d.getId()),
+                        !index.disabledDevices().contains(d.getId())))
                 .toList();
         var scenes = index.scenes().entrySet().stream()
                 .filter(e -> owner || authorizationService.canRunScene(userId, e.getKey()))
@@ -140,6 +156,145 @@ public class GestureShortcutServiceImpl implements GestureShortcutService {
                 .map(e -> new GestureTargetsResponse.NamedTarget(e.getKey(), e.getValue()))
                 .toList();
         return new GestureTargetsResponse(homeId, devices, scenes, groups);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public GestureSettingsResponse getSettings(UUID userId, UUID homeId) {
+        authorizationService.requireAccess(userId, homeId);
+        boolean canEdit = authorizationService.loadAccessContext(homeId, userId).isOwner();
+        HomeGestureBinding row = bindingRepository.findByHomeIdAndContext(homeId, SETTINGS_CONTEXT).orElse(null);
+        return toSettingsResponse(homeId, canEdit, row);
+    }
+
+    /**
+     * Saves the idle timeout and / or the devices excluded from gesture control (null = keep). Every gesture type
+     * keeps at least one enabled device, so a device can only be excluded when its type has 2 or more devices.
+     * Shortcuts that select a device which is now disabled, or which became a default device (the first enabled
+     * device of its type), are removed: such a device can no longer have a shortcut.
+     */
+    @Override
+    @Transactional
+    public GestureSettingsResponse updateSettings(UUID userId, UUID homeId, GestureSettingsUpdateRequest request) {
+        authorizationService.requireOwner(userId, homeId);
+        if (request == null) {
+            throw new AppException(ErrorCode.INVALID_REQUEST);
+        }
+        HomeGestureBinding row = bindingRepository.findByHomeIdAndContext(homeId, SETTINGS_CONTEXT)
+                .orElseGet(() -> HomeGestureBinding.builder().homeId(homeId).context(SETTINGS_CONTEXT).build());
+        int idleTimeout = request.idleTimeoutSeconds() != null
+                ? request.idleTimeoutSeconds() : idleTimeoutOf(row.getBindings());
+        if (idleTimeout < 0 || idleTimeout > MAX_IDLE_TIMEOUT_SECONDS) {
+            throw invalid("Thời gian tự tắt phải từ 0 đến " + MAX_IDLE_TIMEOUT_SECONDS + " giây");
+        }
+
+        TargetIndex index = loadIndex(homeId);
+        Set<UUID> disabled;
+        if (request.disabledDeviceIds() != null) {
+            disabled = new LinkedHashSet<>();
+            Map<String, Integer> enabledLeft = new HashMap<>();
+            index.devices().values().forEach(d ->
+                    enabledLeft.merge(GestureCatalog.gestureType(d.getDeviceType()), 1, Integer::sum));
+            for (UUID id : request.disabledDeviceIds()) {
+                Device device = id != null ? index.devices().get(id) : null;
+                if (device == null) {
+                    throw invalid("Thiết bị (điều khiển được bằng cử chỉ) không tồn tại trong nhà này: " + id);
+                }
+                if (!disabled.add(id)) {
+                    continue;
+                }
+                String type = GestureCatalog.gestureType(device.getDeviceType());
+                if (enabledLeft.merge(type, -1, Integer::sum) < 1) {
+                    throw invalid("Phải giữ ít nhất một " + typeName(type).toLowerCase(Locale.ROOT)
+                            + " được điều khiển bằng cử chỉ");
+                }
+            }
+        } else {
+            disabled = index.disabledDevices();
+        }
+
+        Map<String, GestureBindingDocument.Value> entries = new LinkedHashMap<>();
+        entries.put(IDLE_TIMEOUT_KEY, new GestureBindingDocument.Value("SET", Integer.toString(idleTimeout)));
+        disabled.forEach(id -> entries.put(DISABLED_DEVICE_PREFIX + id,
+                new GestureBindingDocument.Value("DISABLED", id.toString())));
+        row.setBindings(new GestureBindingDocument(entries));
+        row.setUpdatedBy(userId);
+        HomeGestureBinding saved = bindingRepository.saveAndFlush(row);
+
+        if (request.disabledDeviceIds() != null) {
+            removeUnreachableDeviceShortcuts(homeId, userId, indexWith(index, disabled));
+        }
+        return toSettingsResponse(homeId, true, saved);
+    }
+
+    /** Drops SELECT_DEVICE shortcuts whose device is disabled or is now reachable with the default gestures. */
+    private void removeUnreachableDeviceShortcuts(UUID homeId, UUID userId, TargetIndex index) {
+        bindingRepository.findByHomeIdAndContext(homeId, SHORTCUTS_CONTEXT).ifPresent(row -> {
+            Map<String, GestureBindingDocument.Value> kept = new LinkedHashMap<>();
+            boolean changed = false;
+            for (var e : row.getBindings().getEntries().entrySet()) {
+                GestureBindingDocument.Value value = e.getValue();
+                UUID target = "SELECT_DEVICE".equals(value.action()) ? parseUuid(value.target()) : null;
+                if (target != null && (index.disabledDevices().contains(target)
+                        || index.defaultDevices().contains(target))) {
+                    changed = true;
+                    continue;
+                }
+                kept.put(e.getKey(), value);
+            }
+            if (changed) {
+                row.setBindings(new GestureBindingDocument(kept));
+                row.setUpdatedBy(userId);
+                bindingRepository.saveAndFlush(row);
+            }
+        });
+    }
+
+    private static GestureSettingsResponse toSettingsResponse(UUID homeId, boolean canEdit, HomeGestureBinding row) {
+        GestureBindingDocument document = row != null ? row.getBindings() : null;
+        return new GestureSettingsResponse(homeId, canEdit, idleTimeoutOf(document),
+                List.copyOf(disabledDevicesOf(document)), row != null ? row.getUpdatedAt() : null);
+    }
+
+    static int idleTimeoutOf(GestureBindingDocument document) {
+        GestureBindingDocument.Value value = document != null ? document.getEntries().get(IDLE_TIMEOUT_KEY) : null;
+        if (value == null || value.target() == null) {
+            return DEFAULT_IDLE_TIMEOUT_SECONDS;
+        }
+        try {
+            int seconds = Integer.parseInt(value.target().trim());
+            return seconds < 0 || seconds > MAX_IDLE_TIMEOUT_SECONDS ? DEFAULT_IDLE_TIMEOUT_SECONDS : seconds;
+        } catch (NumberFormatException e) {
+            return DEFAULT_IDLE_TIMEOUT_SECONDS;
+        }
+    }
+
+    static Set<UUID> disabledDevicesOf(GestureBindingDocument document) {
+        Set<UUID> ids = new LinkedHashSet<>();
+        if (document == null) {
+            return ids;
+        }
+        for (String key : document.getEntries().keySet()) {
+            UUID id = key.startsWith(DISABLED_DEVICE_PREFIX)
+                    ? parseUuid(key.substring(DISABLED_DEVICE_PREFIX.length())) : null;
+            if (id != null) {
+                ids.add(id);
+            }
+        }
+        return ids;
+    }
+
+    private static UUID parseUuid(String raw) {
+        try {
+            return raw != null ? UUID.fromString(raw.trim()) : null;
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    private static String typeName(String type) {
+        return GestureCatalog.DEVICE_TYPES.stream().filter(t -> t.code().equals(type))
+                .map(GestureCatalog.Context::nameVi).findFirst().orElse(type);
     }
 
     /**
@@ -252,6 +407,9 @@ public class GestureShortcutServiceImpl implements GestureShortcutService {
                 if (device == null) {
                     throw invalid("Thiết bị (điều khiển được bằng cử chỉ) không tồn tại trong nhà này: " + id);
                 }
+                if (idx.disabledDevices().contains(id)) {
+                    throw invalid(device.getName() + " đang tắt điều khiển bằng cử chỉ");
+                }
                 if (idx.defaultDevices().contains(id)) {
                     throw invalid(device.getName() + " đã có cử chỉ mặc định");
                 }
@@ -297,8 +455,8 @@ public class GestureShortcutServiceImpl implements GestureShortcutService {
      * Gesture-controllable devices (ordered by type in finger order, then by the order they were added),
      * the devices reachable with the default gestures, scenes and groups of a home.
      */
-    record TargetIndex(Map<UUID, Device> devices, Set<UUID> defaultDevices, Map<UUID, String> scenes,
-                       Map<UUID, String> groups) {
+    record TargetIndex(Map<UUID, Device> devices, Set<UUID> defaultDevices, Set<UUID> disabledDevices,
+                       Map<UUID, String> scenes, Map<UUID, String> groups) {
         String nameOf(String kind, String target) {
             UUID id;
             try {
@@ -319,6 +477,8 @@ public class GestureShortcutServiceImpl implements GestureShortcutService {
             .map(GestureCatalog.Context::code).toList();
 
     private TargetIndex loadIndex(UUID homeId) {
+        Set<UUID> disabled = bindingRepository.findByHomeIdAndContext(homeId, SETTINGS_CONTEXT)
+                .map(row -> disabledDevicesOf(row.getBindings())).orElseGet(Set::of);
         List<Device> sorted = deviceRepository.findByHomeIdWithRoomAndNode(homeId).stream()
                 .filter(d -> !d.isDeleted() && GestureCatalog.gestureType(d.getDeviceType()) != null)
                 .sorted(Comparator
@@ -327,23 +487,35 @@ public class GestureShortcutServiceImpl implements GestureShortcutService {
                         .thenComparing(d -> d.getId().toString()))
                 .toList();
         Map<UUID, Device> devices = new LinkedHashMap<>();
-        Set<UUID> defaults = new HashSet<>();
-        Set<String> typesWithDefault = new HashSet<>();
-        Set<String> selectable = GestureCatalog.selectableTypes();
-        for (Device d : sorted) {
-            devices.put(d.getId(), d);
-            String type = GestureCatalog.gestureType(d.getDeviceType());
-            // Every light is reachable (1 finger + FINGER_GUN); other selectable types: the first device added.
-            // Types without a finger (water pump) have no default device.
-            if (selectable.contains(type) && ("LIGHT".equals(type) || typesWithDefault.add(type))) {
-                defaults.add(d.getId());
-            }
-        }
+        sorted.forEach(d -> devices.put(d.getId(), d));
+        Set<UUID> disabledHere = new HashSet<>(disabled);
+        disabledHere.retainAll(devices.keySet());  // ignore devices deleted since
         Map<UUID, String> scenes = new LinkedHashMap<>();
         sceneRepository.findAllByHomeIdOrderByNameAsc(homeId).forEach((Scene s) -> scenes.put(s.getId(), s.getName()));
         Map<UUID, String> groups = new LinkedHashMap<>();
         deviceGroupRepository.findByHomeIdOrderByName(homeId).forEach((DeviceGroup g) -> groups.put(g.getId(), g.getName()));
-        return new TargetIndex(devices, defaults, scenes, groups);
+        return indexWith(new TargetIndex(devices, Set.of(), Set.of(), scenes, groups), disabledHere);
+    }
+
+    /**
+     * The index with [disabled] devices excluded from gesture control and the default devices recomputed:
+     * every enabled light is reachable (1 finger + FINGER_GUN); other selectable types: the first enabled device
+     * added. Types without a finger (water pump) have no default device.
+     */
+    private static TargetIndex indexWith(TargetIndex index, Set<UUID> disabled) {
+        Set<UUID> defaults = new HashSet<>();
+        Set<String> typesWithDefault = new HashSet<>();
+        Set<String> selectable = GestureCatalog.selectableTypes();
+        for (Device d : index.devices().values()) {
+            if (disabled.contains(d.getId())) {
+                continue;
+            }
+            String type = GestureCatalog.gestureType(d.getDeviceType());
+            if (selectable.contains(type) && ("LIGHT".equals(type) || typesWithDefault.add(type))) {
+                defaults.add(d.getId());
+            }
+        }
+        return new TargetIndex(index.devices(), defaults, Set.copyOf(disabled), index.scenes(), index.groups());
     }
 
     /** Loads the home's targets at most once per request, and only when needed. */

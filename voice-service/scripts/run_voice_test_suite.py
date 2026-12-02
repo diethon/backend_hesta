@@ -116,10 +116,9 @@ def resolve_target_name(path: str, real_devs: list[dict], real_scenes: list[dict
     return path
 
 
-def run_suite() -> dict[str, Any]:
-    real_devs, real_scenes = fetch_real_inventory()
-    pipe, dispatched = build_pipeline(real_devs, real_scenes)
-
+def build_single_cases() -> list[tuple[str, str, str, bool, str, Any]]:
+    """Bộ case đơn lẻ dùng chung cho test text (suite này) và test giọng thật
+    (scripts/voice_audio_regression.py)."""
     # Danh sách test case đơn lẻ (category, level, input, expected_ok, expected_desc, validator)
     # validator checks (result, targets_list) -> bool
     single_cases: list[tuple[str, str, str, bool, str, Any]] = [
@@ -276,7 +275,25 @@ def run_suite() -> dict[str, Any]:
         ("15. An toàn & Chống đoán bừa (SAFETY)", "Xã giao", "hôm nay trời đẹp quá", False, "Từ chối câu cảm thán xã giao", lambda r, t: (not r.success) and r.error_code == "INTENT_NOT_FOUND" and len(t) == 0),
         ("15. An toàn & Chống đoán bừa (SAFETY)", "Nhiễu", "alo alo 1 2 3", False, "Từ chối nhiễu mic", lambda r, t: (not r.success) and r.error_code == "INTENT_NOT_FOUND" and len(t) == 0),
         ("15. An toàn & Chống đoán bừa (SAFETY)", "Ngoài phạm vi", "mấy giờ rồi", False, "Từ chối câu hỏi ngoài Smart Home", lambda r, t: (not r.success) and r.error_code == "INTENT_NOT_FOUND" and len(t) == 0),
+
+        # 17. TIMER & COMPOUND TIMER — Hẹn giờ / chạy trong khoảng / câu kép có hẹn giờ
+        ("17. Hẹn giờ (TIMER)", "Cơ bản", "tắt đèn phòng khách sau 10 phút", True, "Hẹn giờ tắt đèn Phòng khách 600s (chưa dispatch ngay)", lambda r, t: r.success and "hẹn giờ" in r.message.lower() and "10 phút" in r.message and len(t) == 0),
+        ("17. Hẹn giờ (TIMER)", "Cơ bản", "bật kịch bản đi ngủ sau 2 phút nữa", True, "Hẹn giờ bật kịch bản Đi ngủ 120s", lambda r, t: r.success and "hẹn giờ" in r.message.lower() and "2 phút" in r.message and len(t) == 0),
+        ("17. Hẹn giờ (TIMER)", "Trung bình", "đặt chế độ đi ngủ sau 2 phút nữa", True, "Động từ 'đặt' + chế độ → hẹn giờ kịch bản", lambda r, t: r.success and "hẹn giờ" in r.message.lower() and len(t) == 0),
+        ("17. Hẹn giờ (TIMER)", "Trung bình", "sau 5 phút tắt quạt", True, "Dạng đảo 'sau X phút …' → hẹn giờ tắt Quạt", lambda r, t: r.success and "hẹn giờ" in r.message.lower() and "5 phút" in r.message),
+        ("17. Hẹn giờ (TIMER)", "Nâng cao", "bật quạt trong 15 phút rồi tắt", True, "Bật Quạt ngay + hẹn tắt sau 15 phút", lambda r, t: r.success and ("Quạt phòng khách", "TURN_ON", None) in t),
+        ("17. Hẹn giờ (TIMER)", "Nâng cao", "bật đèn phòng khách và tắt quạt sau 5 phút", True, "Câu kép: bật đèn ngay + hẹn giờ tắt quạt", lambda r, t: r.success and any("Đèn phòng khách" in x[0] and x[1] == "TURN_ON" for x in t) and not any("Quạt" in x[0] for x in t)),
+        ("17. Hẹn giờ (TIMER)", "Nâng cao", "bật đèn ngủ master và bật chế độ đi ngủ sau 2 phút nữa", True, "Câu kép: bật đèn ngủ master ngay + hẹn giờ kịch bản", lambda r, t: r.success and any("master" in x[0].lower() for x in t) and not any(x[0].startswith("Scene:") for x in t)),
+        ("17. Hẹn giờ (TIMER)", "Cơ bản", "hủy hẹn giờ", True, "Hủy các hẹn giờ đang chạy", lambda r, t: r.success),
     ]
+    return single_cases
+
+
+def run_suite() -> dict[str, Any]:
+    real_devs, real_scenes = fetch_real_inventory()
+    pipe, dispatched = build_pipeline(real_devs, real_scenes)
+
+    single_cases = build_single_cases()
 
     records: list[dict[str, Any]] = []
     tc_idx = 1

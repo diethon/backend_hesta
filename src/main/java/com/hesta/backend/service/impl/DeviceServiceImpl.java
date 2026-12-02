@@ -9,6 +9,7 @@ import com.hesta.backend.dto.command.DeviceStateChangedEvent;
 import com.hesta.backend.dto.request.DeviceUpdateRequest;
 
 import com.hesta.backend.dto.response.DeviceResponse;
+import com.hesta.backend.energy.EnergyPowerCalculator;
 
 import com.hesta.backend.entity.Device;
 
@@ -82,6 +83,22 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 
 public class DeviceServiceImpl implements DeviceService {
+
+    /**
+     * Diagnostic / identity fields that firmware attaches to every telemetry packet.
+     * They change on every packet (uptime, rssi, heap) or merely repeat the topic identity,
+     * so they must never be treated as device state: otherwise every heartbeat looks like a
+     * "state change" and writes a device_state_history row + WebSocket event + cache eviction.
+     */
+    static final Set<String> NON_STATE_KEYS = Set.of(
+            "source", "uptime", "rssi", "heap", "freeHeap", "free_heap",
+            "nodeId", "deviceId", "deviceType", "device");
+
+    static Map<String, Object> stripNonStateKeys(Map<String, Object> state) {
+        Map<String, Object> cleaned = new HashMap<>(state);
+        cleaned.keySet().removeAll(NON_STATE_KEYS);
+        return cleaned;
+    }
 
 
 
@@ -497,7 +514,8 @@ public class DeviceServiceImpl implements DeviceService {
             boolean isGateOrDoor = device.getDeviceType() != null &&
                     ("GATE".equalsIgnoreCase(device.getDeviceType()) || "ROLLING_DOOR".equalsIgnoreCase(device.getDeviceType()) || "DOOR".equalsIgnoreCase(device.getDeviceType()) || "CURTAIN".equalsIgnoreCase(device.getDeviceType()));
 
-            Map<String, Object> prevState = device.getCurrentState() != null ? new HashMap<>(device.getCurrentState()) : new HashMap<>();
+            // Strip volatile keys already persisted by older backend versions so the comparison below is fair.
+            Map<String, Object> prevState = device.getCurrentState() != null ? stripNonStateKeys(device.getCurrentState()) : new HashMap<>();
 
             Map<String, Object> newState;
 
@@ -539,7 +557,7 @@ public class DeviceServiceImpl implements DeviceService {
 
                     for (Map.Entry<String, Object> entry : payload.entrySet()) {
 
-                        if (!"source".equals(entry.getKey())) {
+                        if (!NON_STATE_KEYS.contains(entry.getKey())) {
 
                             newState.put(entry.getKey(), entry.getValue());
 
@@ -677,9 +695,13 @@ public class DeviceServiceImpl implements DeviceService {
             evictDeviceHistoryCache(device.getId());
             if (device.getHome() != null && device.getHome().getId() != null) {
 
+                // A saved state can close a gap from throttled samples. A powered device can use updatedAt as its start time.
+                boolean invalidatesEnergyCache = shouldSaveHistory || statusChanged
+                        || EnergyPowerCalculator.isStateOn(device, prevState)
+                        || EnergyPowerCalculator.isStateOn(device, newState);
                 applicationEventPublisher.publishEvent(new DeviceStateChangedEvent(
 
-                        device.getHome().getId(), twinSnapshotMapper.device(device)));
+                        device.getHome().getId(), twinSnapshotMapper.device(device), invalidatesEnergyCache));
 
             }
 

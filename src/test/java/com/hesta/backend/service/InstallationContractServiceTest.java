@@ -37,6 +37,8 @@ class InstallationContractServiceTest {
     @Mock private HomeMemberRepository homeMemberRepository;
     @Mock private RoomRepository roomRepository;
     @Mock private UserRepository userRepository;
+    @Mock private UserPreferenceRepository userPreferenceRepository;
+    @Mock private org.springframework.security.crypto.password.PasswordEncoder passwordEncoder;
     @Mock private CloudinaryService cloudinaryService;
     @Mock private ApplicationEventPublisher eventPublisher;
 
@@ -229,5 +231,126 @@ class InstallationContractServiceTest {
         verify(homeMemberRepository).save(memberCaptor.capture());
         assertEquals(HomeRole.OWNER, memberCaptor.getValue().getRole());
         assertEquals(customer.getId(), memberCaptor.getValue().getUser().getId());
+    }
+
+    @Test
+    void offlinePaperSigning_withCashDeposit_jumpsStraightToDepositConfirmed() {
+        when(userRepository.findById(admin.getId())).thenReturn(Optional.of(admin));
+        when(contractRepository.findById(contract.getId())).thenReturn(Optional.of(contract));
+        when(contractRepository.save(any(InstallationContract.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(catalogRepository.findById(switchCatalog.getId())).thenReturn(Optional.of(switchCatalog));
+
+        AdminContractProposalRequest proposalReq = new AdminContractProposalRequest(
+                "STANDARD_HOME", null, null, null,
+                new BigDecimal("500000"), BigDecimal.ZERO, 30,
+                null, null, null,
+                null, null, null, null, null, null, null, null, null,
+                List.of(new ProposalItemInput(
+                        switchCatalog.getId(), "Công tắc 3 nút", "HESTA-SW-03", "SWITCH",
+                        "Phòng khách", 2, new BigDecimal("490000"), 12))
+        );
+        service.saveProposal(admin.getId(), contract.getId(), proposalReq);
+
+        ContractDetailResponse res = service.recordOfflineSigning(admin.getId(), contract.getId(),
+                new OfflineSignRequest("Nguyễn Văn An", null, true, null, "CASH", null, "Thu tại công trình"));
+
+        assertEquals(InstallationContractStatus.DEPOSIT_CONFIRMED, res.status());
+        assertEquals(InstallationContractServiceImpl.OFFLINE_SIGNATURE_MARKER, contract.getUserSignatureData());
+        assertEquals("CASH", contract.getDepositReferenceCode());
+        assertEquals(contract.getDepositAmount(), contract.getDepositVerifiedAmount());
+        assertNotNull(contract.getUserSignedAt());
+    }
+
+    @Test
+    void offlinePaperSigning_withoutDeposit_waitsForDeposit() {
+        when(userRepository.findById(admin.getId())).thenReturn(Optional.of(admin));
+        when(contractRepository.findById(contract.getId())).thenReturn(Optional.of(contract));
+        when(contractRepository.save(any(InstallationContract.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(catalogRepository.findById(switchCatalog.getId())).thenReturn(Optional.of(switchCatalog));
+
+        service.saveProposal(admin.getId(), contract.getId(), new AdminContractProposalRequest(
+                "STANDARD_HOME", null, null, null,
+                BigDecimal.ZERO, BigDecimal.ZERO, 30,
+                null, null, null,
+                null, null, null, null, null, null, null, null, null,
+                List.of(new ProposalItemInput(
+                        switchCatalog.getId(), "Công tắc 3 nút", "HESTA-SW-03", "SWITCH",
+                        "Phòng khách", 1, new BigDecimal("490000"), 12))));
+
+        ContractDetailResponse res = service.recordOfflineSigning(admin.getId(), contract.getId(),
+                new OfflineSignRequest("Nguyễn Văn An", "data:image/png;base64,SIG", false, null, null, null, null));
+        assertEquals(InstallationContractStatus.AWAITING_DEPOSIT, res.status());
+        assertNull(contract.getDepositVerifiedAt());
+        assertEquals("data:image/png;base64,SIG", contract.getUserSignatureData());
+    }
+
+    @Test
+    void offlinePaperSigning_rejectedBeforeQuote() {
+        when(userRepository.findById(admin.getId())).thenReturn(Optional.of(admin));
+        when(contractRepository.findById(contract.getId())).thenReturn(Optional.of(contract));
+        AppException ex = assertThrows(AppException.class, () -> service.recordOfflineSigning(admin.getId(), contract.getId(),
+                new OfflineSignRequest("Nguyễn Văn An", null, true, null, "CASH", null, null)));
+        assertEquals(ErrorCode.CONTRACT_INVALID_STATUS, ex.getErrorCode());
+    }
+
+    private void stubBareHandover() {
+        contract.setUser(null);
+        contract.setStatus(InstallationContractStatus.DEPOSIT_CONFIRMED);
+        when(userRepository.findById(admin.getId())).thenReturn(Optional.of(admin));
+        when(contractRepository.findById(contract.getId())).thenReturn(Optional.of(contract));
+        when(contractRepository.save(any(InstallationContract.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(homeRepository.save(any(Home.class))).thenAnswer(inv -> {
+            Home h = inv.getArgument(0);
+            h.setId(UUID.randomUUID());
+            return h;
+        });
+        when(userRepository.findByEmail("khach.google@gmail.com")).thenReturn(Optional.empty());
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> {
+            User u = inv.getArgument(0);
+            u.setId(UUID.randomUUID());
+            return u;
+        });
+    }
+
+    @Test
+    void handover_withGoogleEmailOwner_createsPasswordlessGoogleAccount() {
+        stubBareHandover();
+        ContractDetailResponse res = service.handover(admin.getId(), contract.getId(), new HandoverContractRequest(
+                "CREATE_NEW_HOME", null, null, null, null, List.of(),
+                "GOOGLE_EMAIL", "Khach.Google@gmail.com", null, null));
+
+        assertEquals(InstallationContractStatus.HANDED_OVER, res.status());
+        User owner = contract.getUser();
+        assertEquals("khach.google@gmail.com", owner.getEmail());
+        assertNull(owner.getPasswordHash());
+        assertEquals(AuthProvider.GOOGLE, owner.getProvider());
+        verify(userPreferenceRepository).save(any(UserPreference.class));
+    }
+
+    @Test
+    void handover_withNewAccountOwner_requiresTempPassword() {
+        contract.setUser(null);
+        contract.setStatus(InstallationContractStatus.DEPOSIT_CONFIRMED);
+        when(userRepository.findById(admin.getId())).thenReturn(Optional.of(admin));
+        when(contractRepository.findById(contract.getId())).thenReturn(Optional.of(contract));
+        when(userRepository.findByEmail("khach.google@gmail.com")).thenReturn(Optional.empty());
+
+        AppException ex = assertThrows(AppException.class, () -> service.handover(admin.getId(), contract.getId(),
+                new HandoverContractRequest("CREATE_NEW_HOME", null, null, null, null, List.of(),
+                        "NEW_ACCOUNT", "khach.google@gmail.com", "Khách", "123")));
+        assertEquals(ErrorCode.CONTRACT_OWNER_PASSWORD_INVALID, ex.getErrorCode());
+    }
+
+    @Test
+    void handover_withoutAnyCustomerAccount_explainsOwnerOptions() {
+        contract.setUser(null);
+        contract.setStatus(InstallationContractStatus.DEPOSIT_CONFIRMED);
+        when(userRepository.findById(admin.getId())).thenReturn(Optional.of(admin));
+        when(contractRepository.findById(contract.getId())).thenReturn(Optional.of(contract));
+        when(userRepository.findByEmail("khachhang@example.com")).thenReturn(Optional.empty());
+
+        AppException ex = assertThrows(AppException.class, () -> service.handover(admin.getId(), contract.getId(),
+                new HandoverContractRequest("CREATE_NEW_HOME", null, null, null, null, List.of())));
+        assertEquals(ErrorCode.CONTRACT_OWNER_ACCOUNT_MISSING, ex.getErrorCode());
     }
 }

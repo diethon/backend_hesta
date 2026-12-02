@@ -1,0 +1,986 @@
+{
+  "generated_at": "2026-12-02 05:32:12",
+  "mode": "audio",
+  "stt": {
+    "engine": "sherpa_zipformer",
+    "model": "models/stt/sherpa-onnx-zipformer-vi-int8-2025-04-20",
+    "cpu_threads": 2,
+    "decoding": "modified_beam_search"
+  },
+  "rows": [
+    {
+      "id": "DB-001",
+      "category": "0. DB SMART_PLUG",
+      "level": "DB",
+      "phrase": "bật ổ cắm thông minh",
+      "transcript": "bật ổ cắm thông minh",
+      "polished": "bật ổ cắm thông minh",
+      "wer": 0.0,
+      "passed": true,
+      "ref_message": "Đã bật 2 ổ cắm",
+      "message": "Đã bật 2 ổ cắm",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Ổ Cắm Thông Minh HESTA PowerPlug [TURN_ON]",
+        "Ổ Cắm Thông Minh HESTA PowerPlug v1 [TURN_ON]"
+      ],
+      "stt_ms": 52,
+      "pipeline_ms": 3.8
+    },
+    {
+      "id": "DB-002",
+      "category": "0. DB SMART_PLUG",
+      "level": "DB",
+      "phrase": "tắt ổ cắm thông minh",
+      "transcript": "tắt ổ cắm thông minh",
+      "polished": "tắt ổ cắm thông minh",
+      "wer": 0.0,
+      "passed": true,
+      "ref_message": "Đã tắt 2 ổ cắm",
+      "message": "Đã tắt 2 ổ cắm",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Ổ Cắm Thông Minh HESTA PowerPlug [TURN_OFF]",
+        "Ổ Cắm Thông Minh HESTA PowerPlug v1 [TURN_OFF]"
+      ],
+      "stt_ms": 52,
+      "pipeline_ms": 3.5
+    },
+    {
+      "id": "DB-003",
+      "category": "0. DB ROLLING_DOOR",
+      "level": "DB",
+      "phrase": "mở cửa cuốn",
+      "transcript": "mở cửa cuốn",
+      "polished": "mở cửa cuốn",
+      "wer": 0.0,
+      "passed": true,
+      "ref_message": "Đã mở cửa cuốn garage",
+      "message": "Đã mở cửa cuốn garage",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Cửa cuốn [OPEN]"
+      ],
+      "stt_ms": 47,
+      "pipeline_ms": 0.9
+    },
+    {
+      "id": "DB-004",
+      "category": "0. DB ROLLING_DOOR",
+      "level": "DB",
+      "phrase": "đóng cửa cuốn",
+      "transcript": "đóng cửa cuốn",
+      "polished": "đóng cửa cuốn",
+      "wer": 0.0,
+      "passed": true,
+      "ref_message": "Đã đóng cửa cuốn garage",
+      "message": "Đã đóng cửa cuốn garage",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Cửa cuốn [CLOSE]"
+      ],
+      "stt_ms": 95,
+      "pipeline_ms": 1.1
+    },
+    {
+      "id": "DB-005",
+      "category": "0. DB ROLLING_DOOR",
+      "level": "DB",
+      "phrase": "dừng cửa cuốn",
+      "transcript": "dừng cửa cuốn",
+      "polished": "dừng cửa cuốn",
+      "wer": 0.0,
+      "passed": true,
+      "ref_message": "Đã dừng cửa cuốn garage",
+      "message": "Đã dừng cửa cuốn garage",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Cửa cuốn [STOP]"
+      ],
+      "stt_ms": 44,
+      "pipeline_ms": 0.8
+    },
+    {
+      "id": "DB-006",
+      "category": "0. DB LIGHT",
+      "level": "DB",
+      "phrase": "bật đèn chiếu TV",
+      "transcript": "bật đèn chiếu ti vi",
+      "polished": "bật đèn chiếu ti vi",
+      "wer": 0.5,
+      "passed": true,
+      "ref_message": "Đã bật đèn chiếu TV phòng khách",
+      "message": "Đã bật đèn chiếu TV",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Đèn chiếu TV [TURN_ON]"
+      ],
+      "stt_ms": 52,
+      "pipeline_ms": 3.2
+    },
+    {
+      "id": "DB-007",
+      "category": "0. DB LIGHT",
+      "level": "DB",
+      "phrase": "tắt đèn chiếu TV",
+      "transcript": "tắt đèn chiếu ti vi",
+      "polished": "tắt đèn chiếu ti vi",
+      "wer": 0.5,
+      "passed": true,
+      "ref_message": "Đã tắt đèn chiếu TV phòng khách",
+      "message": "Đã tắt đèn chiếu TV",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Đèn chiếu TV [TURN_OFF]"
+      ],
+      "stt_ms": 56,
+      "pipeline_ms": 3.9
+    },
+    {
+      "id": "DB-008",
+      "category": "0. DB LIGHT",
+      "level": "DB",
+      "phrase": "đặt độ sáng đèn chiếu TV 60 phần trăm",
+      "transcript": "độ sáng đèn chiếu tivi sáu mươi phần trăm",
+      "polished": "độ sáng đèn chiếu tivi sáu mươi phần trăm",
+      "wer": 0.4444444444444444,
+      "passed": true,
+      "ref_message": "Đã đặt độ sáng đèn chiếu TV về mức 60",
+      "message": "Đã đặt độ sáng đèn chiếu TV về mức 60",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Đèn chiếu TV [SET_BRIGHTNESS]"
+      ],
+      "stt_ms": 88,
+      "pipeline_ms": 4.5
+    },
+    {
+      "id": "DB-009",
+      "category": "0. DB DOOR",
+      "level": "DB",
+      "phrase": "mở cửa chính phòng khách",
+      "transcript": "mở cửa chín phòng khách",
+      "polished": "mở cửa chính phòng khách",
+      "wer": 0.2,
+      "passed": true,
+      "ref_message": "Đã mở cửa chính phòng khách",
+      "message": "Đã mở cửa chính phòng khách",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Cửa chính phòng khách [TURN_ON]"
+      ],
+      "stt_ms": 53,
+      "pipeline_ms": 15.5
+    },
+    {
+      "id": "DB-010",
+      "category": "0. DB DOOR",
+      "level": "DB",
+      "phrase": "đóng cửa chính phòng khách",
+      "transcript": "đóng cửa chín phòng khách",
+      "polished": "đóng cửa chín phòng khách",
+      "wer": 0.2,
+      "passed": true,
+      "ref_message": "Đã đóng cửa chính phòng khách",
+      "message": "Đã đóng cửa Phòng khách",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Cửa chính phòng khách [TURN_OFF]"
+      ],
+      "stt_ms": 46,
+      "pipeline_ms": 4.6
+    },
+    {
+      "id": "DB-011",
+      "category": "0. DB FAN",
+      "level": "DB",
+      "phrase": "bật quạt phòng khách",
+      "transcript": "bật quạt phòng khách",
+      "polished": "bật quạt phòng khách",
+      "wer": 0.0,
+      "passed": true,
+      "ref_message": "Đã bật quạt Phòng khách",
+      "message": "Đã bật quạt Phòng khách",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Quạt phòng khách [TURN_ON]"
+      ],
+      "stt_ms": 52,
+      "pipeline_ms": 3.0
+    },
+    {
+      "id": "DB-012",
+      "category": "0. DB FAN",
+      "level": "DB",
+      "phrase": "tắt quạt phòng khách",
+      "transcript": "tắt quạt phòng khách",
+      "polished": "tắt quạt phòng khách",
+      "wer": 0.0,
+      "passed": true,
+      "ref_message": "Đã tắt quạt Phòng khách",
+      "message": "Đã tắt quạt Phòng khách",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Quạt phòng khách [TURN_OFF]"
+      ],
+      "stt_ms": 57,
+      "pipeline_ms": 3.1
+    },
+    {
+      "id": "DB-013",
+      "category": "0. DB SMART_PLUG",
+      "level": "DB",
+      "phrase": "bật ổ cắm phòng ngủ của con",
+      "transcript": "bật ổ cắm phòng ngủ của con",
+      "polished": "bật ổ cắm phòng ngủ của con",
+      "wer": 0.0,
+      "passed": true,
+      "ref_message": "Đã bật ổ cắm Phòng ngủ của con",
+      "message": "Đã bật ổ cắm Phòng ngủ của con",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Ổ Cắm Thông Minh HESTA PowerPlug v1 [TURN_ON]"
+      ],
+      "stt_ms": 72,
+      "pipeline_ms": 3.4
+    },
+    {
+      "id": "DB-014",
+      "category": "0. DB SMART_PLUG",
+      "level": "DB",
+      "phrase": "tắt ổ cắm phòng ngủ của con",
+      "transcript": "tắt ổ cắm phòng ngủ của con",
+      "polished": "tắt ổ cắm phòng ngủ của con",
+      "wer": 0.0,
+      "passed": true,
+      "ref_message": "Đã tắt ổ cắm Phòng ngủ của con",
+      "message": "Đã tắt ổ cắm Phòng ngủ của con",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Ổ Cắm Thông Minh HESTA PowerPlug v1 [TURN_OFF]"
+      ],
+      "stt_ms": 82,
+      "pipeline_ms": 5.0
+    },
+    {
+      "id": "DB-015",
+      "category": "0. DB LED_RGB",
+      "level": "DB",
+      "phrase": "bật đèn led RGB phòng con",
+      "transcript": "bật đèn lét trước cửa phòng con",
+      "polished": "bật đèn led rgb phòng con",
+      "wer": 0.5,
+      "passed": true,
+      "ref_message": "Đã bật đèn RGB phòng ngủ của con",
+      "message": "Đã bật đèn RGB phòng ngủ của con",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Đèn led RGB phòng con [TURN_ON]"
+      ],
+      "stt_ms": 69,
+      "pipeline_ms": 6.2
+    },
+    {
+      "id": "DB-016",
+      "category": "0. DB LED_RGB",
+      "level": "DB",
+      "phrase": "tắt đèn led RGB phòng con",
+      "transcript": "tắt đèn lét rg b không con",
+      "polished": "tắt đèn LED rg b không con",
+      "wer": 0.6666666666666666,
+      "passed": true,
+      "ref_message": "Đã tắt đèn RGB phòng ngủ của con",
+      "message": "Đã tắt đèn RGB Phòng ngủ của con",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Đèn led RGB phòng con [TURN_OFF]"
+      ],
+      "stt_ms": 77,
+      "pipeline_ms": 4.1
+    },
+    {
+      "id": "DB-017",
+      "category": "0. DB LED_RGB",
+      "level": "DB",
+      "phrase": "đặt độ sáng đèn led RGB phòng con 60 phần trăm",
+      "transcript": "độ sáng đèn lét rg b phòng con là sáu mươi phần trăm",
+      "polished": "độ sáng đèn LED rg b phòng con là sáu mươi phần trăm",
+      "wer": 0.6363636363636364,
+      "passed": true,
+      "ref_message": "Đã đặt độ sáng đèn LED Phòng ngủ của con về mức 60",
+      "message": "Đã đặt độ sáng đèn LED Phòng ngủ của con về mức 60",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Đèn led RGB phòng con [SET_BRIGHTNESS]"
+      ],
+      "stt_ms": 119,
+      "pipeline_ms": 6.4
+    },
+    {
+      "id": "DB-018",
+      "category": "0. DB LED_RGB",
+      "level": "DB",
+      "phrase": "đổi màu đèn led RGB phòng con sang màu xanh dương",
+      "transcript": "đổi màu lét rg b phòng con sang màu xanh dương",
+      "polished": "đổi màu lét rg b phòng con sang màu xanh dương",
+      "wer": 0.2727272727272727,
+      "passed": true,
+      "ref_message": "Đã đổi màu đèn LED Phòng ngủ của con sang màu xanh dương",
+      "message": "Đã đổi màu đèn LED Phòng ngủ của con sang màu xanh dương",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Đèn led RGB phòng con [SET_COLOR]"
+      ],
+      "stt_ms": 93,
+      "pipeline_ms": 6.4
+    },
+    {
+      "id": "DB-019",
+      "category": "0. DB LED_RGB",
+      "level": "DB",
+      "phrase": "bật đèn led RGB phòng con chế độ thư giãn",
+      "transcript": "bật đèn lé rg b phòng con chế độ thư giãn",
+      "polished": "bật đèn lé rg b phòng con chế độ thư giãn",
+      "wer": 0.3,
+      "passed": true,
+      "ref_message": "Đã bật đèn RGB Phòng ngủ của con chế độ Thư giãn",
+      "message": "Đã bật đèn RGB Phòng ngủ của con chế độ Thư giãn",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Đèn led RGB phòng con [SET_COLOR]"
+      ],
+      "stt_ms": 90,
+      "pipeline_ms": 5.7
+    },
+    {
+      "id": "DB-020",
+      "category": "0. DB CURTAIN",
+      "level": "DB",
+      "phrase": "mở rèm phòng ngủ",
+      "transcript": "mở rèm phòng ngủ",
+      "polished": "mở rèm phòng ngủ",
+      "wer": 0.0,
+      "passed": true,
+      "ref_message": "Đã mở rèm Phòng ngủ",
+      "message": "Đã mở rèm Phòng ngủ",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Rèm phòng ngủ [OPEN]"
+      ],
+      "stt_ms": 76,
+      "pipeline_ms": 5.6
+    },
+    {
+      "id": "DB-021",
+      "category": "0. DB CURTAIN",
+      "level": "DB",
+      "phrase": "đóng rèm phòng ngủ",
+      "transcript": "đóng rèm phòng ngủ",
+      "polished": "đóng rèm phòng ngủ",
+      "wer": 0.0,
+      "passed": true,
+      "ref_message": "Đã đóng rèm Phòng ngủ",
+      "message": "Đã đóng rèm Phòng ngủ",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Rèm phòng ngủ [CLOSE]"
+      ],
+      "stt_ms": 47,
+      "pipeline_ms": 4.4
+    },
+    {
+      "id": "DB-022",
+      "category": "0. DB CURTAIN",
+      "level": "DB",
+      "phrase": "dừng rèm phòng ngủ",
+      "transcript": "dừng rèm phòng ngủ",
+      "polished": "dừng rèm phòng ngủ",
+      "wer": 0.0,
+      "passed": true,
+      "ref_message": "Đã dừng rèm Phòng ngủ",
+      "message": "Đã dừng rèm Phòng ngủ",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Rèm phòng ngủ [STOP]"
+      ],
+      "stt_ms": 60,
+      "pipeline_ms": 4.6
+    },
+    {
+      "id": "DB-023",
+      "category": "0. DB WATER_PUMP",
+      "level": "DB",
+      "phrase": "bật máy bơm nước",
+      "transcript": "bật máy bơm nước",
+      "polished": "bật máy bơm nước",
+      "wer": 0.0,
+      "passed": true,
+      "ref_message": "Đã bật máy bơm nước garden",
+      "message": "Đã bật máy bơm nước garden",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Máy bơm nước [TURN_ON]"
+      ],
+      "stt_ms": 48,
+      "pipeline_ms": 0.9
+    },
+    {
+      "id": "DB-024",
+      "category": "0. DB WATER_PUMP",
+      "level": "DB",
+      "phrase": "tắt máy bơm nước",
+      "transcript": "tắt máy bơm nước",
+      "polished": "tắt máy bơm nước",
+      "wer": 0.0,
+      "passed": true,
+      "ref_message": "Đã tắt máy bơm nước garden",
+      "message": "Đã tắt máy bơm nước garden",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Máy bơm nước [TURN_OFF]"
+      ],
+      "stt_ms": 58,
+      "pipeline_ms": 0.9
+    },
+    {
+      "id": "DB-025",
+      "category": "0. DB LIGHT",
+      "level": "DB",
+      "phrase": "bật đèn garage",
+      "transcript": "bật đèn ga",
+      "polished": "bật đèn garage",
+      "wer": 0.3333333333333333,
+      "passed": true,
+      "ref_message": "Đã bật đèn gara",
+      "message": "Đã bật đèn gara",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "led phòng khách [TURN_ON]"
+      ],
+      "stt_ms": 58,
+      "pipeline_ms": 2.4
+    },
+    {
+      "id": "DB-026",
+      "category": "0. DB LIGHT",
+      "level": "DB",
+      "phrase": "tắt đèn garage",
+      "transcript": "tắt đèn ga",
+      "polished": "tắt đèn garage",
+      "wer": 0.3333333333333333,
+      "passed": true,
+      "ref_message": "Đã tắt đèn gara",
+      "message": "Đã tắt đèn gara",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "led phòng khách [TURN_OFF]"
+      ],
+      "stt_ms": 53,
+      "pipeline_ms": 2.9
+    },
+    {
+      "id": "DB-027",
+      "category": "0. DB LIGHT",
+      "level": "DB",
+      "phrase": "đặt độ sáng đèn garage 60 phần trăm",
+      "transcript": "độ sáng đèn ga là sáu mươi phần trăm",
+      "polished": "độ sáng đèn garage là sáu mươi phần trăm",
+      "wer": 0.625,
+      "passed": true,
+      "ref_message": "Đã đặt độ sáng đèn gara về mức 60",
+      "message": "Đã đặt độ sáng đèn gara về mức 60",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "led phòng khách [SET_BRIGHTNESS]"
+      ],
+      "stt_ms": 93,
+      "pipeline_ms": 5.4
+    },
+    {
+      "id": "DB-028",
+      "category": "0. DB TV",
+      "level": "DB",
+      "phrase": "bật TV TCL",
+      "transcript": "bật tivi tc l",
+      "polished": "bật tivi tc l",
+      "wer": 1.0,
+      "passed": true,
+      "ref_message": "Đã bật tivi phòng khách",
+      "message": "Đã bật tivi",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "TV TCL [TURN_ON]"
+      ],
+      "stt_ms": 68,
+      "pipeline_ms": 2.9
+    },
+    {
+      "id": "DB-029",
+      "category": "0. DB TV",
+      "level": "DB",
+      "phrase": "tắt TV TCL",
+      "transcript": "tắt tivi tc l",
+      "polished": "tắt tivi tc l",
+      "wer": 1.0,
+      "passed": true,
+      "ref_message": "Đã tắt tivi phòng khách",
+      "message": "Đã tắt tivi",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "TV TCL [TURN_OFF]"
+      ],
+      "stt_ms": 61,
+      "pipeline_ms": 2.4
+    },
+    {
+      "id": "DB-030",
+      "category": "0. DB LIGHT",
+      "level": "DB",
+      "phrase": "bật đèn ngủ master",
+      "transcript": "bật đèn mát",
+      "polished": "bật đèn ngủ master",
+      "wer": 0.5,
+      "passed": true,
+      "ref_message": "Đã bật đèn ngủ Phòng ngủ master",
+      "message": "Đã bật đèn ngủ Phòng ngủ master",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Đèn ngủ master [TURN_ON]"
+      ],
+      "stt_ms": 72,
+      "pipeline_ms": 3.3
+    },
+    {
+      "id": "DB-031",
+      "category": "0. DB LIGHT",
+      "level": "DB",
+      "phrase": "tắt đèn ngủ master",
+      "transcript": "tắt đèn ngủ mát tơ",
+      "polished": "tắt đèn ngủ master",
+      "wer": 0.5,
+      "passed": true,
+      "ref_message": "Đã tắt đèn ngủ Phòng ngủ master",
+      "message": "Đã tắt đèn ngủ Phòng ngủ master",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Đèn ngủ master [TURN_OFF]"
+      ],
+      "stt_ms": 63,
+      "pipeline_ms": 2.8
+    },
+    {
+      "id": "DB-032",
+      "category": "0. DB LIGHT",
+      "level": "DB",
+      "phrase": "đặt độ sáng đèn ngủ master 60 phần trăm",
+      "transcript": "độ sáng đèn ma là sáu mươi phần trăm",
+      "polished": "độ sáng đèn master là sáu mươi phần trăm",
+      "wer": 0.5555555555555556,
+      "passed": true,
+      "ref_message": "Đã đặt độ sáng đèn ngủ Phòng ngủ master về mức 60",
+      "message": "Đã đặt độ sáng đèn Phòng ngủ master về mức 60",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Đèn ngủ master [SET_BRIGHTNESS]"
+      ],
+      "stt_ms": 76,
+      "pipeline_ms": 5.4
+    },
+    {
+      "id": "DB-033",
+      "category": "0. DB LIGHT",
+      "level": "DB",
+      "phrase": "bật đèn phòng ngủ của con",
+      "transcript": "bật đèn phòng ngủ của con",
+      "polished": "bật đèn phòng ngủ của con",
+      "wer": 0.0,
+      "passed": true,
+      "ref_message": "Đã bật đèn Phòng ngủ của con",
+      "message": "Đã bật đèn Phòng ngủ của con",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Đèn phòng ngủ của con [TURN_ON]"
+      ],
+      "stt_ms": 67,
+      "pipeline_ms": 4.3
+    },
+    {
+      "id": "DB-034",
+      "category": "0. DB LIGHT",
+      "level": "DB",
+      "phrase": "tắt đèn phòng ngủ của con",
+      "transcript": "tắt đèn phòng ngủ của con",
+      "polished": "tắt đèn phòng ngủ của con",
+      "wer": 0.0,
+      "passed": true,
+      "ref_message": "Đã tắt đèn Phòng ngủ của con",
+      "message": "Đã tắt đèn Phòng ngủ của con",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Đèn phòng ngủ của con [TURN_OFF]"
+      ],
+      "stt_ms": 53,
+      "pipeline_ms": 3.9
+    },
+    {
+      "id": "DB-035",
+      "category": "0. DB LIGHT",
+      "level": "DB",
+      "phrase": "đặt độ sáng đèn phòng ngủ của con 60 phần trăm",
+      "transcript": "độ sáng đèn ngủ của con là sáu mươi phần trăm",
+      "polished": "độ sáng đèn ngủ của con là sáu mươi phần trăm",
+      "wer": 0.45454545454545453,
+      "passed": true,
+      "ref_message": "Đã đặt độ sáng đèn Phòng ngủ của con về mức 60",
+      "message": "Đã đặt độ sáng đèn ngủ Phòng ngủ của con về mức 60",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Đèn phòng ngủ của con [SET_BRIGHTNESS]"
+      ],
+      "stt_ms": 89,
+      "pipeline_ms": 5.5
+    },
+    {
+      "id": "DB-036",
+      "category": "0. DB LIGHT",
+      "level": "DB",
+      "phrase": "bật đèn phòng bếp",
+      "transcript": "bật đèn phòng bếp",
+      "polished": "bật đèn phòng bếp",
+      "wer": 0.0,
+      "passed": true,
+      "ref_message": "Đã bật đèn Phòng bếp",
+      "message": "Đã bật đèn Phòng bếp",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Đèn phòng bếp [TURN_ON]"
+      ],
+      "stt_ms": 49,
+      "pipeline_ms": 2.6
+    },
+    {
+      "id": "DB-037",
+      "category": "0. DB LIGHT",
+      "level": "DB",
+      "phrase": "tắt đèn phòng bếp",
+      "transcript": "tắt đèn phòng bếp",
+      "polished": "tắt đèn phòng bếp",
+      "wer": 0.0,
+      "passed": true,
+      "ref_message": "Đã tắt đèn Phòng bếp",
+      "message": "Đã tắt đèn Phòng bếp",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Đèn phòng bếp [TURN_OFF]"
+      ],
+      "stt_ms": 50,
+      "pipeline_ms": 2.7
+    },
+    {
+      "id": "DB-038",
+      "category": "0. DB LIGHT",
+      "level": "DB",
+      "phrase": "đặt độ sáng đèn phòng bếp 60 phần trăm",
+      "transcript": "đạt độ sáng đèn phòng bếp sáu mươi phần trăm",
+      "polished": "đặt độ sáng đèn phòng bếp sáu mươi phần trăm",
+      "wer": 0.3333333333333333,
+      "passed": true,
+      "ref_message": "Đã đặt độ sáng đèn Phòng bếp về mức 60",
+      "message": "Đã đặt độ sáng đèn Phòng bếp về mức 60",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Đèn phòng bếp [SET_BRIGHTNESS]"
+      ],
+      "stt_ms": 86,
+      "pipeline_ms": 7.5
+    },
+    {
+      "id": "DB-039",
+      "category": "0. DB AIR_CONDITIONER",
+      "level": "DB",
+      "phrase": "bật điều hòa DAIKIN",
+      "transcript": "bật điều hòa",
+      "polished": "bật điều hòa",
+      "wer": 0.25,
+      "passed": true,
+      "ref_message": "Đã bật điều hòa phòng ngủ của con",
+      "message": "Đã bật điều hòa",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Điều hòa DAIKIN [TURN_ON]"
+      ],
+      "stt_ms": 60,
+      "pipeline_ms": 2.9
+    },
+    {
+      "id": "DB-040",
+      "category": "0. DB AIR_CONDITIONER",
+      "level": "DB",
+      "phrase": "tắt điều hòa DAIKIN",
+      "transcript": "điều hòa",
+      "polished": "điều hòa",
+      "wer": 0.5,
+      "passed": false,
+      "ref_message": "Đã tắt điều hòa phòng ngủ của con",
+      "message": "Đã bật điều hòa",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Điều hòa DAIKIN [TURN_ON]"
+      ],
+      "stt_ms": 50,
+      "pipeline_ms": 2.9
+    },
+    {
+      "id": "DB-041",
+      "category": "0. DB AIR_CONDITIONER",
+      "level": "DB",
+      "phrase": "chỉnh điều hòa DAIKIN 25 độ",
+      "transcript": "chín điều hòa hai mươi lăm độ",
+      "polished": "chín điều hòa hai mươi lăm độ",
+      "wer": 0.6666666666666666,
+      "passed": true,
+      "ref_message": "Đã đặt nhiệt độ điều hòa về 25 độ",
+      "message": "Đã đặt nhiệt độ điều hòa về 25 độ",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Điều hòa DAIKIN [SET_TEMPERATURE]"
+      ],
+      "stt_ms": 58,
+      "pipeline_ms": 3.3
+    },
+    {
+      "id": "DB-042",
+      "category": "0. DB AIR_CONDITIONER",
+      "level": "DB",
+      "phrase": "tăng nhiệt độ điều hòa DAIKIN lên 2 độ",
+      "transcript": "tăng nhiệt độ điều hòa lên hai độ",
+      "polished": "tăng nhiệt độ điều hòa lên hai độ",
+      "wer": 0.2222222222222222,
+      "passed": true,
+      "ref_message": "Đã tăng nhiệt độ điều hòa thêm 2 độ",
+      "message": "Đã tăng nhiệt độ điều hòa thêm 2 độ",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Điều hòa DAIKIN [INCREASE_TEMPERATURE]"
+      ],
+      "stt_ms": 67,
+      "pipeline_ms": 6.2
+    },
+    {
+      "id": "DB-043",
+      "category": "0. DB LIGHT",
+      "level": "DB",
+      "phrase": "bật đèn phòng khách",
+      "transcript": "bật đèn phong cách",
+      "polished": "bật đèn phong cách",
+      "wer": 0.5,
+      "passed": true,
+      "ref_message": "Đã bật 2 đèn Phòng khách",
+      "message": "Đã bật 2 đèn Phòng khách",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Đèn chiếu TV [TURN_ON]",
+        "Đèn phòng khách [TURN_ON]"
+      ],
+      "stt_ms": 49,
+      "pipeline_ms": 4.4
+    },
+    {
+      "id": "DB-044",
+      "category": "0. DB LIGHT",
+      "level": "DB",
+      "phrase": "tắt đèn phòng khách",
+      "transcript": "tắt đèn phòng khách",
+      "polished": "tắt đèn phòng khách",
+      "wer": 0.0,
+      "passed": true,
+      "ref_message": "Đã tắt 2 đèn Phòng khách",
+      "message": "Đã tắt 2 đèn Phòng khách",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Đèn chiếu TV [TURN_OFF]",
+        "Đèn phòng khách [TURN_OFF]"
+      ],
+      "stt_ms": 48,
+      "pipeline_ms": 4.1
+    },
+    {
+      "id": "DB-045",
+      "category": "0. DB LIGHT",
+      "level": "DB",
+      "phrase": "đặt độ sáng đèn phòng khách 60 phần trăm",
+      "transcript": "đạt độ sáng đề phòng khách sáu mươi phần trăm",
+      "polished": "đặt độ sáng đèn phòng khách sáu mươi phần trăm",
+      "wer": 0.4444444444444444,
+      "passed": true,
+      "ref_message": "Đã đặt độ sáng 2 đèn Phòng khách về mức 60",
+      "message": "Đã đặt độ sáng 2 đèn Phòng khách về mức 60",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Đèn chiếu TV [SET_BRIGHTNESS]",
+        "Đèn phòng khách [SET_BRIGHTNESS]"
+      ],
+      "stt_ms": 68,
+      "pipeline_ms": 8.3
+    },
+    {
+      "id": "DB-046",
+      "category": "0. DB SCENE",
+      "level": "DB",
+      "phrase": "bật kịch bản chúc ngủ ngon",
+      "transcript": "bật kịch bản chúc ngủ ngon",
+      "polished": "bật kịch bản chúc ngủ ngon",
+      "wer": 0.0,
+      "passed": true,
+      "ref_message": "Đã bật kịch bản Chúc ngủ ngon.",
+      "message": "Đã bật kịch bản Chúc ngủ ngon.",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Scene:Chúc ngủ ngon(ACTIVATE) [EXEC]"
+      ],
+      "stt_ms": 57,
+      "pipeline_ms": 0.7
+    },
+    {
+      "id": "DB-047",
+      "category": "0. DB SCENE",
+      "level": "DB",
+      "phrase": "tắt kịch bản chúc ngủ ngon",
+      "transcript": "tắt kịch bản chúc ngủ ngon",
+      "polished": "tắt kịch bản chúc ngủ ngon",
+      "wer": 0.0,
+      "passed": true,
+      "ref_message": "Đã tắt kịch bản Chúc ngủ ngon.",
+      "message": "Đã tắt kịch bản Chúc ngủ ngon.",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Scene:Chúc ngủ ngon(DEACTIVATE) [EXEC]"
+      ],
+      "stt_ms": 56,
+      "pipeline_ms": 0.9
+    },
+    {
+      "id": "DB-048",
+      "category": "0. DB SCENE",
+      "level": "DB",
+      "phrase": "bật kịch bản về nhà",
+      "transcript": "bật kịch bản về nhà",
+      "polished": "bật kịch bản về nhà",
+      "wer": 0.0,
+      "passed": true,
+      "ref_message": "Đã bật kịch bản Về nhà.",
+      "message": "Đã bật kịch bản Về nhà.",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Scene:Về nhà(ACTIVATE) [EXEC]"
+      ],
+      "stt_ms": 56,
+      "pipeline_ms": 0.7
+    },
+    {
+      "id": "DB-049",
+      "category": "0. DB SCENE",
+      "level": "DB",
+      "phrase": "tắt kịch bản về nhà",
+      "transcript": "tắt kịch bản về nhà",
+      "polished": "tắt kịch bản về nhà",
+      "wer": 0.0,
+      "passed": true,
+      "ref_message": "Đã tắt kịch bản Về nhà.",
+      "message": "Đã tắt kịch bản Về nhà.",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Scene:Về nhà(DEACTIVATE) [EXEC]"
+      ],
+      "stt_ms": 59,
+      "pipeline_ms": 0.9
+    },
+    {
+      "id": "DB-050",
+      "category": "0. DB SCENE",
+      "level": "DB",
+      "phrase": "bật kịch bản test1",
+      "transcript": "bật kịch bản test một",
+      "polished": "bật kịch bản test1",
+      "wer": 0.5,
+      "passed": true,
+      "ref_message": "Đã bật kịch bản test1.",
+      "message": "Đã bật kịch bản test1.",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Scene:test1(ACTIVATE) [EXEC]"
+      ],
+      "stt_ms": 53,
+      "pipeline_ms": 1.7
+    },
+    {
+      "id": "DB-051",
+      "category": "0. DB SCENE",
+      "level": "DB",
+      "phrase": "tắt kịch bản test1",
+      "transcript": "tắt kịch bản test một",
+      "polished": "tắt kịch bản test1",
+      "wer": 0.5,
+      "passed": true,
+      "ref_message": "Đã tắt kịch bản test1.",
+      "message": "Đã tắt kịch bản test1.",
+      "ref_success": true,
+      "error_code": null,
+      "targets": [
+        "Scene:test1(DEACTIVATE) [EXEC]"
+      ],
+      "stt_ms": 51,
+      "pipeline_ms": 1.3
+    }
+  ]
+}

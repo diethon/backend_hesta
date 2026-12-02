@@ -44,6 +44,8 @@ def clean_tts_text(text: str) -> str:
     cleaned = re.sub(r"[\*_`~#]", "", cleaned)
     # Thay dấu gạch ngang dài — hoặc – bằng dấu phẩy để giọng đọc ngắt nghỉ tự nhiên
     cleaned = re.sub(r"\s*[—–]\s*", ", ", cleaned)
+    # Tên trợ lý "Hesta" không phải từ tiếng Việt → TTS đọc sai ("hé gờ ta"); đọc theo âm "Hét ta"
+    cleaned = re.sub(r"\bhesta\b", "Hét ta", cleaned, flags=re.IGNORECASE)
     # Xóa nhiều khoảng trắng
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     return cleaned
@@ -421,11 +423,17 @@ class TTSManager:
 
         return None
 
+    def _effective_voice(self, voice: str | None) -> str:
+        """Chế độ gtts: mọi tra cứu cache dùng khoá 'gtts' để không lẫn file Hoài My cũ (1 giọng duy nhất)."""
+        if self.primary_engine == "gtts":
+            return "gtts"
+        return voice or self.default_voice
+
     def get_cached_audio(self, text: str, voice: str | None = None) -> bytes | None:
         """Lấy âm thanh từ cache (RAM, Disk Cache, hoặc Bundled Assets).
         Tự động chuẩn hóa dấu chấm cuối câu để tránh miss cache oan.
         """
-        voice = voice or self.default_voice
+        voice = self._effective_voice(voice)
         clean = clean_tts_text(text)
         if not clean:
             return None
@@ -536,7 +544,7 @@ class TTSManager:
           sub 2: 'Đã đóng cổng'             (MP3 Hoài My từ RAM)
           → nối trực tiếp 2 luồng frame MP3 → 100% giọng Hoài My, 0ms latency!
         """
-        voice = voice or self.default_voice
+        voice = self._effective_voice(voice)
         clean_combined = clean_tts_text(combined_text)
 
         # 1. Nếu nguyên câu kép đã có trong cache → trả ngay (< 2ms)
@@ -627,13 +635,13 @@ class TTSManager:
                 return piper_bytes
 
         if self.primary_engine == "gtts" and allow_fallback:
-            gtts_key = self._get_cache_key(clean, "gtts")
-            if gtts_key in self._memory_cache:
-                self._memory_cache.move_to_end(gtts_key)
-                return self._memory_cache[gtts_key]
+            # RAM → Disk (.cache/tts) → gọi Google; lưu cả xuống đĩa để khởi động lại không phải gọi lại
+            cached_g = self.get_cached_audio(clean, "gtts")
+            if cached_g:
+                return cached_g
             gtts_bytes = await self.synthesize_gtts(clean, timeout_sec=3.5)
             if gtts_bytes:
-                self._put_memory_cache(gtts_key, gtts_bytes)
+                self.save_to_cache(clean, "gtts", gtts_bytes, persist_disk=True)
                 return gtts_bytes
 
         # Tầng 1: Kiểm tra cache Hoài My (RAM / Disk / Bundled) → < 2ms

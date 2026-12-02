@@ -809,9 +809,12 @@ class TestNaturalConversationalAndAntiHallucinationAudit:
         r_q6 = real_mapper.map("nhiệt độ phòng khách bao nhiêu độ", custom_rooms=rooms, custom_scenes=scenes)
         assert r_q6 is not None and r_q6.action == "QUERY_SENSOR" and r_q6.room == "Phòng khách"
 
-        # Bug 2: Câu ngoại lệ 'trừ ...' không bị đảo ngược thành tắt đúng phòng loại trừ
-        assert real_mapper.map("tắt tất cả đèn trừ phòng ngủ", custom_rooms=rooms) is None
-        assert real_mapper.map("bật hết quạt ngoại trừ phòng khách", custom_rooms=rooms) is None
+        # Bug 2 -> Hỗ trợ loại trừ phòng an toàn: giữ room=None và ghi excluded_rooms (TUYỆT ĐỐI không đảo ngược!)
+        r_ex1 = real_mapper.map("tắt tất cả đèn trừ phòng ngủ", custom_rooms=rooms)
+        assert r_ex1 is not None and r_ex1.action == "TURN_OFF" and r_ex1.room is None and [r.lower() for r in r_ex1.excluded_rooms] == ["phòng ngủ"]
+        r_ex2 = real_mapper.map("bật hết quạt ngoại trừ phòng khách", custom_rooms=rooms)
+        assert r_ex2 is not None and r_ex2.action == "TURN_ON" and r_ex2.room is None and [r.lower() for r in r_ex2.excluded_rooms] == ["phòng khách"]
+        assert real_mapper.map("tắt tất cả đèn trừ chỗ nào đó không biết", custom_rooms=rooms) is None
 
         # Bug 3 -> Nâng cấp Mục 7: Lệnh hẹn giờ 'sau X phút' map sang SCHEDULE_ACTION (KHÔNG SET_BRIGHTNESS=10 hay thực thi ngay!)
         r_tm1 = real_mapper.map("hẹn giờ tắt đèn phòng khách sau 10 phút", custom_rooms=rooms)
@@ -1188,3 +1191,87 @@ class TestVoiceUpgradesItems2_5_7_9_11:
 
 
 
+
+
+# --- Edge voice (2026-12-01): lỗi STT thật từ mic USB ---
+def test_polish_sau_misheard_as_six():
+    from app.text_normalize import polish_transcript
+    assert polish_transcript("Bật chế độ đi ngu 6 2 phục nữa.") == "Bật chế độ đi ngủ sau 2 phút nữa."
+    assert polish_transcript("đặt chế độ đi ngủ 6-2 cục nữa") == "đặt chế độ đi ngủ sau 2 phút nữa"
+    assert polish_transcript("tắt đèn sau 6 phút") == "tắt đèn sau 6 phút"
+    assert polish_transcript("nhiệt độ 26 độ") == "nhiệt độ 26 độ"
+
+
+def test_schedule_scene_with_dat_verb():
+    from app.intent import _scene_needs_verb
+    assert _scene_needs_verb("kịch bản đi ngủ") == "bật kịch bản đi ngủ"
+    assert _scene_needs_verb("chế độ đi ngủ") == "bật chế độ đi ngủ"
+    assert _scene_needs_verb("tắt đèn phòng khách") == "tắt đèn phòng khách"
+    assert _scene_needs_verb("đèn phòng khách") == "đèn phòng khách"
+
+
+def test_tts_reads_hesta_as_het_ta():
+    from app.tts_manager import clean_tts_text
+    assert clean_tts_text("Dạ, Hesta nghe") == "Dạ, Hét ta nghe"
+    assert clean_tts_text("HESTA đây") == "Hét ta đây"
+
+
+# Transcript Whisper thật (mic USB, 2026-12-01) → câu đúng
+@pytest.mark.parametrize("raw,expected", [
+    ("Bật đen phong nụ mắt ư.", "Bật đèn phòng ngủ master."),
+    ("Bật đen phong ngủ bắt ớt.", "Bật đèn phòng ngủ master."),
+    ("Đen phong ngủ mắt tơ.", "đèn phòng ngủ master."),
+    ("Bật đen phong vụ má tươi đi.", "Bật đèn phòng ngủ master đi."),
+    ("Bật kết bàn đi ngủ 6-2 phục nữa.", "Bật kịch bản đi ngủ sau 2 phút nữa."),
+    ("Bật kịch bạn đi ngủ sau 2 phút nữa.", "Bật kịch bản đi ngủ sau 2 phút nữa."),
+    ("Chế độ chơi game.", "bật chế độ chơi game."),
+    ("Bất chìa đồ chơi game cho tôi sau 20G nào.", "Bật chế độ chơi game cho tôi sau 20 giây nào."),
+])
+def test_whisper_real_mishearings(raw, expected):
+    from app.text_normalize import polish_transcript
+    assert polish_transcript(raw) == expected
+
+
+@pytest.mark.parametrize("text", ["kết bạn với tôi đi", "bất ngờ quá", "hôm nay trời đẹp quá", "đen quá"])
+def test_whisper_corrections_leave_normal_text(text):
+    from app.text_normalize import polish_transcript
+    assert polish_transcript(text) == text
+
+
+# Log edge thật 2026-12-01 (lần 2)
+@pytest.mark.parametrize("raw,expected", [
+    ("Bật chế độ cara ok, sau 2 phục nửa và tắt đen phong ngủ má tô.",
+     "Bật chế độ karaoke, sau 2 phút nữa và tắt đèn phòng ngủ master."),
+    ("Bắt đêm phong ngủ mát tư.", "tắt đèn phòng ngủ master."),
+    ("Tắt đen phong mụ của có.", "Tắt đèn phòng ngủ của con."),
+    ("Bật đen phong ngủ và bực kịch bản chế game 6-2 phục được.",
+     "Bật đèn phòng ngủ và bật kịch bản chơi game sau 2 phút nữa."),
+])
+def test_whisper_real_mishearings_round2(raw, expected):
+    from app.text_normalize import polish_transcript
+    assert polish_transcript(raw) == expected
+
+
+@pytest.mark.parametrize("text", ["đêm nay trời đẹp", "tôi bực quá", "nhà của có ba phòng"])
+def test_round2_rules_leave_normal_text(text):
+    from app.text_normalize import polish_transcript
+    assert polish_transcript(text) == text
+
+
+# Log edge (lưu bằng --save-audio) 2026-12-02
+@pytest.mark.parametrize("raw,expected", [
+    ("Bất chế độ đi ngủ 6-2 phút nữa và tắt đen phong khách ngay bây giờ.",
+     "Bật chế độ đi ngủ sau 2 phút nữa và tắt đèn phòng khách."),
+    ("Bật đen thông ngủ của con", "Bật đèn phòng ngủ của con"),
+    ("Bật đen chượu TV", "Bật đèn chiếu TV"),
+    ("Đặt độ sá đen chợ TV 60%.", "Đặt độ sá đèn chiếu TV 60%."),
+])
+def test_whisper_real_mishearings_round3(raw, expected):
+    from app.text_normalize import polish_transcript
+    assert polish_transcript(raw) == expected
+
+
+@pytest.mark.parametrize("text", ["bây giờ là mấy giờ", "chiều nay trời đẹp", "đi chợ thôi"])
+def test_round3_rules_leave_normal_text(text):
+    from app.text_normalize import polish_transcript
+    assert polish_transcript(text) == text

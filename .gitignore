@@ -81,3 +81,8 @@ voice-service/assets/piper/*.onnx.json
 eval-images/
 
 recommendation-service/test-data/
+# Ghi âm giọng người dùng khi test wake word (không commit)
+voice-service/recordings/
+voice-service/models/kws/
+voice-service/wake_templates/
+voice-service/models/stt/

@@ -37,7 +37,19 @@ def main():
                         help="Home ID mặc định")
     parser.add_argument("--text-mode", action="store_true",
                         help="Chế độ text (không dùng micro, gõ lệnh bằng bàn phím)")
+    parser.add_argument("--edge", action="store_true",
+                        help="Chế độ edge Orange Pi: mic USB + wake word 'Hesta', gửi lệnh tới server.py")
+    parser.add_argument("--save-audio", nargs="?", const="recordings/edge_log", default="",
+                        help="(edge) lưu từng câu lệnh WAV + JSON vào thư mục này để chỉnh offline")
     args = parser.parse_args()
+
+    if args.edge:
+        from app.edge_runner import main as edge_main
+        if not Path(args.config).exists():
+            logger.error("Không tìm thấy file config: %s", args.config)
+            sys.exit(1)
+        edge_main(args.config, save_audio=args.save_audio)
+        return
 
     # Import pipeline
     from app.pipeline import VoicePipeline
