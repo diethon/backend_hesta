@@ -19,4 +19,6 @@ public class DevicePublicPreviewResponse {
     private String serialNumber;
     private String status;
     private String nodeCode;
+    /** UUID của EdgeNode — app gửi xuống firmware qua BLE làm node_id. */
+    private UUID nodeId;
 }
