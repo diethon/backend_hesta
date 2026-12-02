@@ -343,6 +343,26 @@ class MaintenanceAssistantServiceImplTest {
     }
 
     @Test
+    void unlistedDeviceIssueKeepsNoteAndOffersMaintenanceRequest() {
+        aiProperties.setEnabled(true);
+        when(diagnosticContextService.buildContext(homeId, deviceId, userId)).thenReturn(offlineContext(null));
+        MaintenanceAssistantDtos.ConversationResponse started = service.startConversation(
+                userId, homeId, new MaintenanceAssistantDtos.StartConversationRequest(deviceId));
+
+        when(textInterpreter.interpret(any())).thenReturn(Optional.of(
+                new TextInterpretationModels.RawInterpretation(
+                        TextInterpretationModels.Action.UNLISTED_DEVICE_ISSUE, null, 0.9,
+                        null, "Cửa bị kẹt", List.of(), 50)));
+        MaintenanceAssistantDtos.MessageReplyResponse resp = service.sendMessage(userId, homeId, started.id(),
+                new MaintenanceAssistantDtos.SendMessageRequest(MaintenanceAssistantDtos.MessageInputType.TEXT, "cửa bị kẹt rồi"));
+
+        assertThat(resp.state()).isEqualTo(MaintenanceChatState.SELECT_SYMPTOM);
+        assertThat(resp.blocks()).anySatisfy(b -> assertThat(String.valueOf(b.get("text"))).contains("cửa bị kẹt rồi"));
+        assertThat(resp.blocks()).anySatisfy(b -> assertThat(String.valueOf(b.get("options"))).contains(MaintenanceAssistantServiceImpl.ACTION_ESCALATE_NOW));
+        verifyNoInteractions(maintenanceTicketService);
+    }
+
+    @Test
     void llmAmbiguousHazardTriggersCautionConfirmationBeforeUrgentEscalation() {
         aiProperties.setEnabled(true);
         when(diagnosticContextService.buildContext(homeId, deviceId, userId)).thenReturn(offlineContext(null));

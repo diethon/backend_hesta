@@ -62,7 +62,7 @@ ACTION_PHRASES = [
     "tắt tất cả", "tắt hết", "tắt toàn bộ",
     "mở tất cả", "mở hết", "mở toàn bộ",
     "đóng tất cả", "đóng hết", "đóng toàn bộ",
-    "kích hoạt", "thực thi", "áp dụng",
+    "kích hoạt", "thực thi", "áp dụng", "hẹn giờ",
     "bật", "tắt", "mở", "đóng", "dừng", "chạy", "hủy", "ngưng", "thoát",
     "chỉnh nhiệt độ", "đặt nhiệt độ", "tăng nhiệt độ", "giảm nhiệt độ",
     "chỉnh độ sáng", "đặt độ sáng", "tăng độ sáng", "giảm độ sáng",
@@ -75,7 +75,7 @@ ACTION_PHRASES = [
 
 # Từ khóa thiết bị (sắp xếp dài trước ngắn sau)
 DEVICE_KEYWORDS = [
-    "kịch bản", "kết bạn", "kết bài", "kịch bài", "kích bài", "kết bản", "kích bản", "kịch bảng", "kết bảng", "ngữ cảnh",
+    "kịch bản", "kết bạn", "kết bài", "kịch bài", "kích bài", "kết bản", "kích bản", "kịch bảng", "kết bảng", "ngữ cảnh", "chế độ",
     "bình nóng lạnh", "bình nước nóng", "máy nước nóng",
     "quạt thông gió", "quạt treo tường", "quạt trần", "quạt cây", "quạt",
     "đèn led rgb", "đèn led", "đèn rgb", "đèn chiếu tivi", "đèn chiếu tv", "đèn ngủ", "đèn trần", "đèn bàn", "đèn chùm", "đèn",
@@ -291,7 +291,7 @@ def split_compound_command(text: str, custom_rooms: Optional[List[str]] = None) 
     # TUYỆT ĐỐI không ghép phòng của vế 2 vào vế 1 nếu vế 1 là kịch bản / cổng / máy bơm!
     _NON_ROOM_INHERIT_DEVICES = {
         "kịch bản", "kết bạn", "kết bài", "kịch bài", "kích bài",
-        "kết bản", "kích bản", "kịch bảng", "kết bảng", "ngữ cảnh",
+        "kết bản", "kích bản", "kịch bảng", "kết bảng", "ngữ cảnh", "chế độ",
         "cổng", "cửa cuốn", "cửa cuống", "cửa gara", "cửa garage",
         "máy bơm", "máy bơm nước",
     }

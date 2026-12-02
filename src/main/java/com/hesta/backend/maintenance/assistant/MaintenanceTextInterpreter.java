@@ -51,8 +51,16 @@ public class MaintenanceTextInterpreter {
             String currentSymptomId,
             String lastBotQuestion,
             List<String> recentTurns,
-            String rawUserText
+            String rawUserText,
+            String deviceDisplayName
     ) {
+        public InterpretInput(UUID conversationId, MaintenanceChatState currentState, String deviceType, String model,
+                              String roomName, String deviceStatus, String offlineDurationLabel,
+                              String healthAndAnomalySummary, PlaybookDefinition playbook, String currentSymptomId,
+                              String lastBotQuestion, List<String> recentTurns, String rawUserText) {
+            this(conversationId, currentState, deviceType, model, roomName, deviceStatus, offlineDurationLabel,
+                    healthAndAnomalySummary, playbook, currentSymptomId, lastBotQuestion, recentTurns, rawUserText, null);
+        }
     }
 
     public Optional<TextInterpretationModels.RawInterpretation> interpret(InterpretInput input) {
@@ -91,6 +99,10 @@ public class MaintenanceTextInterpreter {
     String buildUserPrompt(InterpretInput input, String truncatedUserText) {
         StringBuilder sb = new StringBuilder();
         sb.append("NGỮ CẢNH THIẾT BỊ (đã ẩn danh):\n");
+        if (input.deviceDisplayName() != null && !input.deviceDisplayName().isBlank()) {
+            // Tên người dùng đặt cho thiết bị (VD "cửa cuốn", "quạt phòng ngủ") giúp hiểu đúng thiết bị thật.
+            sb.append("- Tên người dùng đặt: ").append(truncate(input.deviceDisplayName(), 60)).append("\n");
+        }
         sb.append("- Loại: ").append(safe(input.deviceType())).append("\n");
         if (input.model() != null && !input.model().isBlank()) {
             sb.append("- Model: ").append(input.model()).append("\n");
@@ -179,6 +191,7 @@ public class MaintenanceTextInterpreter {
                         "ASK_CLARIFY",
                         "ESCALATE_REQUEST",
                         "SAFETY_HAZARD",
+                        "UNLISTED_DEVICE_ISSUE",
                         "OUT_OF_SCOPE"
                 )
         ));

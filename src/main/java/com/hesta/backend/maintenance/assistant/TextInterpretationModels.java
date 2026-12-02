@@ -14,6 +14,8 @@ public final class TextInterpretationModels {
         ASK_CLARIFY,
         ESCALATE_REQUEST,
         SAFETY_HAZARD,
+        /** Người dùng mô tả một sự cố thiết bị thật nhưng không khớp triệu chứng nào trong playbook. */
+        UNLISTED_DEVICE_ISSUE,
         OUT_OF_SCOPE
     }
 
@@ -37,6 +39,7 @@ public final class TextInterpretationModels {
         ESCALATE_REQUEST,
         SAFETY_HAZARD,
         OUT_OF_SCOPE,
+        UNLISTED_DEVICE_ISSUE,
         FALLBACK_QUICK_REPLY
     }
 

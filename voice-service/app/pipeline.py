@@ -32,6 +32,12 @@ from app.dialogue_state import DialogueState
 from app.splitter import split_compound_command, combine_command_messages
 from app.text_normalize import polish_transcript, strip_vietnamese_tones
 from app.timer_manager import VoiceTimerManager, format_duration_vi
+from app.command_snap import CommandSnapper
+from app.name_resolver import name_first_intent
+
+# Lỗi có thể do STT nghe sai → thử "bắt dính" vào câu lệnh hợp lệ gần nhất (chỉ khi snap=True)
+_SNAP_RETRY_ERRORS = {None, "INTENT_NOT_FOUND", "DEVICE_NOT_FOUND", "DEVICE_TYPE_UNKNOWN",
+                      "DISAMBIGUATION_REQUIRED", "SCENE_NOT_FOUND"}
 
 logger = logging.getLogger(__name__)
 
@@ -110,6 +116,7 @@ class VoicePipeline:
         self.dialogue_state = dialogue_state
         self.home_id = home_id
         self.timer_manager = VoiceTimerManager()
+        self.command_snapper = CommandSnapper()
 
     @classmethod
     def from_config(cls, config_path: str | Path,
@@ -257,7 +264,7 @@ class VoicePipeline:
         logger.info("STT: '%s' (%.0fms)", transcript, stt_ms)
 
         # Chuyển tiếp tới process_text để xử lý logic lệnh đơn/kép
-        res = self.process_text(transcript)
+        res = self.process_text(transcript, snap=True)  # STT offline → cho phép bắt dính lệnh
         res.step_durations["stt_ms"] = stt_ms
         res.total_duration_ms = round((time.perf_counter() - t_start) * 1000, 1)
 
@@ -994,7 +1001,12 @@ class VoicePipeline:
 
         # 1. Intent Mapping
         t0 = time.perf_counter()
-        intent = clarified_intent or self.intent_mapper.map(text, custom_rooms=custom_rooms, custom_scenes=custom_scenes)
+        intent = (
+            clarified_intent
+            # Ưu tiên tên thiết bị người dùng tự đặt (VD: LED tên "quạt", LED tên "cửa cuốn" ở "gara")
+            or name_first_intent(text, getattr(self.device_directory, "_raw_devices", []) or [])
+            or self.intent_mapper.map(text, custom_rooms=custom_rooms, custom_scenes=custom_scenes)
+        )
         step_durations["intent_ms"] = (time.perf_counter() - t0) * 1000
 
         if intent is None:
@@ -1189,6 +1201,22 @@ class VoicePipeline:
             scoped_devs = [d for d in devices if d.room_name.lower() in clarified_candidate_rooms]
             if scoped_devs:
                 devices = scoped_devs
+        excluded_rooms = getattr(intent, "excluded_rooms", None) or []
+        if excluded_rooms and devices:
+            excl_norms = [strip_vietnamese_tones(r).strip().lower() for r in excluded_rooms if r]
+
+            def _is_excluded_room(dev_room: str) -> bool:
+                dn = strip_vietnamese_tones(dev_room or "").strip().lower()
+                if not dn:
+                    return False
+                for en in excl_norms:
+                    if dn == en or dn.startswith(en + " "):
+                        return True
+                return False
+
+            devices = [d for d in devices if not _is_excluded_room(d.room_name)]
+            is_all = True
+            room = None
         if not devices and room and intent.room is None:
             devices = self.device_directory.resolve(
                 "", device_type, home_id=resolved_home_id,
@@ -1196,6 +1224,20 @@ class VoicePipeline:
             )
             if devices:
                 room = None
+        # "đèn phòng ngủ" khi nhà có cả phòng "Phòng ngủ" lẫn "Phòng ngủ master / của con":
+        # tên phòng nói ra là TIỀN TỐ của phòng khác → mơ hồ, gộp thiết bị các phòng đó để hỏi lại
+        # (không áp dụng khi đang trả lời câu hỏi làm rõ, hoặc đã nhắm đúng tên thiết bị)
+        if (
+            room and devices and not clarified_intent and not clarified_candidate_rooms and not is_all
+            and not (intent.matched_pattern or "").startswith("tên thiết bị:")
+        ):
+            prefix = room.lower().strip() + " "
+            for kr in self.device_directory.get_known_rooms(resolved_home_id):
+                if kr.lower().startswith(prefix):
+                    extra = self.device_directory.resolve(kr, device_type, home_id=resolved_home_id,
+                                                          device_name_hint=hint)
+                    known_ids = {d.device_id for d in devices}
+                    devices = devices + [d for d in extra if d.device_id not in known_ids]
         step_durations["device_resolve_ms"] = (time.perf_counter() - t0) * 1000
 
         if device_type == "led_rgb":
@@ -1350,6 +1392,10 @@ class VoicePipeline:
             if is_partial:
                 status = "PARTIAL_SUCCESS"
 
+        if excluded_rooms and (dispatch_result.all_success or is_partial):
+            excl_label = ", ".join(excluded_rooms)
+            message = f"{message.rstrip('.')} (trừ {excl_label})"
+
         total_ms = (time.perf_counter() - t_start) * 1000
 
         return PipelineResult(
@@ -1364,7 +1410,66 @@ class VoicePipeline:
             status=status,
         )
 
-    def process_text(self, text: str, user_id: str = "", home_id: str = "") -> PipelineResult:
+    _MODE_RE = re.compile(
+        r"^(?:(?:bật|kích\s+hoạt|chạy|mở)\s+)?(?:cho\s+tôi\s+)?(?:cái\s+)?(?:chế\s+độ|kịch\s+bản)\s+"
+        r"(.{2,30}?)(?:\s+(?:đi|nhé|nha|giùm|dùm|với))*[.!?]?$",
+        re.IGNORECASE,
+    )
+
+    def _finalize_unknown_mode(self, res: PipelineResult) -> PipelineResult:
+        """'bật chế độ thư giãn / đọc sách / ấm cúng' mà nhà chưa có kịch bản đó → nói rõ thay vì 'không hiểu'."""
+        if res.success or res.error_code not in {None, "INTENT_NOT_FOUND"}:
+            return res
+        m = self._MODE_RE.match((res.transcript or "").strip())
+        if not m:
+            return res
+        name = m.group(1).strip(" ,.")
+        if not name or any(ch.isdigit() for ch in name):
+            return res
+        led_modes = {"thư giãn", "đọc sách", "tập trung", "chơi game", "điện ảnh", "xem phim", "ngủ ngon"}
+        msg = f"Nhà chưa có kịch bản {name}. Bạn có thể tạo kịch bản này trong mục Tự động hóa"
+        if name.lower() in led_modes:
+            msg += f", hoặc nói 'bật đèn led chế độ {name.lower()}' để đổi màu đèn LED"
+        res.message = msg + "."
+        res.error_code = "SCENE_NOT_FOUND"
+        return res
+
+    def _rebuild_snapper(self, home_id: str) -> None:
+        devices = set()
+        for infos in list(self.device_directory._cache.values()):
+            for i in infos:
+                if not home_id or not i.home_id or i.home_id == home_id:
+                    devices.add((i.device_name, i.device_type, i.room_name))
+        scenes = self.scene_directory.get_scene_names(home_id) if self.scene_directory is not None else []
+        self.command_snapper.build(sorted(devices), list(scenes))
+
+    def process_text(self, text: str, user_id: str = "", home_id: str = "",
+                     snap: bool = False) -> PipelineResult:
+        """Xử lý lệnh từ text.
+
+        snap=True (dùng cho STT offline / edge): nếu câu không hiểu được, thử so khớp mờ theo âm
+        với tập câu lệnh hợp lệ sinh từ thiết bị/kịch bản trong DB rồi chạy lại câu chuẩn đó.
+        """
+        res = self._finalize_unknown_mode(self._process_text_core(text, user_id=user_id, home_id=home_id))
+        if not snap or res.success or res.error_code not in _SNAP_RETRY_ERRORS:
+            return res
+        try:
+            self._rebuild_snapper(home_id or self.home_id)
+            hit = self.command_snapper.snap(res.transcript or text)
+        except Exception as e:  # không bao giờ để bước phụ làm hỏng lệnh
+            logger.warning("Command snap lỗi: %s", e)
+            return res
+        if hit is None or hit.text.strip().lower() == (res.transcript or "").strip().lower():
+            return res
+        # Câu đang mơ hồ thật ("bật đèn phòng" → nhiều phòng): chỉ thay khi gần như chắc chắn,
+        # tránh tự đoán 1 phòng thay vì hỏi lại
+        if res.error_code == "DISAMBIGUATION_REQUIRED" and hit.score < 90:
+            return res
+        logger.info("🧲 Snap '%s' → '%s' (%.0f, %.1fms)", res.transcript, hit.text, hit.score, hit.elapsed_ms)
+        snapped = self._process_text_core(hit.text, user_id=user_id, home_id=home_id)
+        return snapped if snapped.success else res
+
+    def _process_text_core(self, text: str, user_id: str = "", home_id: str = "") -> PipelineResult:
         """Xử lý lệnh từ text (hỗ trợ cả lệnh đơn và chuỗi lệnh kép, thread-safe theo từng home/user)."""
         t_start = time.perf_counter()
         eff_home_id = home_id or self.home_id

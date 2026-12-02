@@ -11,17 +11,22 @@ Hoặc: python server.py
 
 import asyncio
 import base64
+import io
 import logging
 import os
+import threading
+import time
 import urllib.parse
+import wave
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from typing import Any
 
 import httpx
+import numpy as np
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Header
+from fastapi import FastAPI, HTTPException, Header, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
@@ -40,8 +45,29 @@ logger = logging.getLogger("voice-server")
 # Load environment
 load_dotenv()
 
-# --- Global pipeline instance ---
+
+def _configure_tts_engine() -> None:
+    """Chọn engine TTS: biến môi trường TTS_PRIMARY_ENGINE > voice_config.yaml (tts.primary_engine).
+    tts_manager được tạo lúc import (trước load_dotenv) nên phải đặt lại ở đây."""
+    engine = os.environ.get("TTS_PRIMARY_ENGINE", "").strip()
+    if not engine:
+        try:
+            import yaml
+            with open(Path(__file__).parent / "config" / "voice_config.yaml", encoding="utf-8") as f:
+                engine = str(((yaml.safe_load(f) or {}).get("tts") or {}).get("primary_engine") or "").strip()
+        except Exception as e:  # config lỗi không được làm sập server
+            logger.debug("Không đọc được tts.primary_engine: %s", e)
+    if engine:
+        tts_manager.primary_engine = engine.lower()
+    logger.info("TTS engine: %s", tts_manager.primary_engine)
+
+
+_configure_tts_engine()
+
+# --- Global pipeline & local Edge STT instances ---
 _pipeline = None
+_web_stt = None
+_web_stt_lock = threading.Lock()
 
 
 def _get_pipeline():
@@ -55,6 +81,51 @@ def _get_pipeline():
         _pipeline.start()
         logger.info("✅ Voice Pipeline sẵn sàng (HTTP mode)")
     return _pipeline
+
+
+def _get_web_stt():
+    """Lazy-init local STT (Sherpa-ONNX Zipformer VI INT8 theo mục edge.command_stt trong voice_config.yaml)."""
+    global _web_stt
+    if _web_stt is not None and _web_stt.is_loaded:
+        return _web_stt
+    with _web_stt_lock:
+        if _web_stt is not None and _web_stt.is_loaded:
+            return _web_stt
+        import yaml
+        from app.edge_runner import build_configs
+        from app.stt import SpeechToText
+
+        cfg_path = Path(__file__).parent / "config" / "voice_config.yaml"
+        raw = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+        cfgs = build_configs(raw)
+        stt = SpeechToText(cfgs["command_stt"])
+        stt.load_model()
+        _web_stt = stt
+        logger.info("✅ Local Web STT sẵn sàng (engine=%s)", stt.config.engine)
+        return _web_stt
+
+
+def _decode_wav_bytes_to_16k(audio_bytes: bytes) -> np.ndarray:
+    """Giải mã WAV PCM (mono/stereo, bất kỳ sample rate) về mảng int16 16kHz mono."""
+    if not audio_bytes:
+        return np.zeros(0, dtype=np.int16)
+    with wave.open(io.BytesIO(audio_bytes), "rb") as wf:
+        channels = wf.getnchannels()
+        sampwidth = wf.getsampwidth()
+        sr = wf.getframerate()
+        raw_frames = wf.readframes(wf.getnframes())
+
+    if sampwidth != 2:
+        raise ValueError(f"Chỉ hỗ trợ WAV 16-bit PCM (nhận {sampwidth * 8}-bit)")
+    pcm = np.frombuffer(raw_frames, dtype=np.int16)
+    if channels > 1:
+        pcm = pcm.reshape(-1, channels).mean(axis=1).astype(np.int16)
+    if sr != 16000 and pcm.size > 0:
+        target_len = max(1, int(round(pcm.size * 16000 / sr)))
+        x_old = np.linspace(0.0, 1.0, pcm.size, endpoint=False)
+        x_new = np.linspace(0.0, 1.0, target_len, endpoint=False)
+        pcm = np.interp(x_new, x_old, pcm.astype(np.float32)).astype(np.int16)
+    return pcm
 
 
 @asynccontextmanager
@@ -73,7 +144,13 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning("Could not do initial directory refresh: %s", e)
 
-    # 2. Nạp toàn bộ file giọng nói có sẵn từ disk cache và assets vào RAM (0ms latency, 0 network calls)
+    # 2. Nạp sẵn model STT cục bộ (Sherpa-ONNX Zipformer VI INT8, ~73MB) để lệnh Web đầu tiên phản hồi tức thì
+    try:
+        await asyncio.to_thread(_get_web_stt)
+    except Exception as e:
+        logger.warning("Local Web STT chưa nạp sẵn lúc khởi động (sẽ thử lại khi nhận audio): %s", e)
+
+    # 3. Nạp toàn bộ file giọng nói có sẵn từ disk cache và assets vào RAM (0ms latency, 0 network calls)
     try:
         tts_manager.preload_disk_cache()
     except Exception as e:
@@ -93,7 +170,10 @@ async def lifespan(app: FastAPI):
         logger.debug("Backend pre-ping warning: %s", e)
 
     yield
-    global _pipeline
+    global _pipeline, _web_stt
+    if _web_stt:
+        _web_stt.unload_model()
+        _web_stt = None
     if _pipeline:
         _pipeline.stop()
         _pipeline = None
@@ -137,6 +217,8 @@ class VoiceCommandRequest(BaseModel):
     text: str
     homeId: str = ""
     userId: str = ""
+    # true khi text đến từ STT offline (edge/Whisper): cho phép "bắt dính" câu nghe sai vào lệnh hợp lệ
+    fuzzySnap: bool = False
 
 
 class VoiceCommandResponse(BaseModel):
@@ -164,6 +246,8 @@ class WarmupRoomRequest(BaseModel):
 class HealthResponse(BaseModel):
     status: str
     pipelineReady: bool
+    sttReady: bool = False
+    sttEngine: str = ""
     tts: dict[str, Any] = {}
 
 
@@ -174,6 +258,8 @@ async def health_check():
     return HealthResponse(
         status="ok",
         pipelineReady=_pipeline is not None,
+        sttReady=_web_stt is not None and _web_stt.is_loaded,
+        sttEngine=(_web_stt.config.engine if _web_stt is not None else ""),
         tts=tts_manager.get_engine_status(),
     )
 
@@ -315,44 +401,8 @@ async def get_voice_suggestions(
     return {"suggestions": suggestions}
 
 
-@app.post("/api/voice/process", response_model=VoiceCommandResponse)
-async def process_voice_command(
-    request: VoiceCommandRequest,
-    x_api_key: str | None = Header(None, alias="X-API-Key"),
-    x_user_id: str | None = Header(None, alias="X-User-Id"),
-):
-    """
-    Xử lý lệnh voice dạng text.
-
-    Frontend gửi text (đã chuyển từ speech qua Web Speech API)
-    + homeId + userId → pipeline xử lý → trả kết quả kèm audio MP3 tức thì nếu có sẵn trong cache.
-    """
-    _verify_api_key(x_api_key)
-
-    pipeline = _get_pipeline()
-
-    text = request.text.strip()
-    if not text:
-        raise HTTPException(status_code=400, detail="Text command is empty")
-
-    req_home_id = request.homeId or pipeline.home_id
-    user_id = request.userId or (x_user_id or "")
-
-    logger.info("Processing command: '%s' (homeId=%s, userId=%s)", text, req_home_id, user_id or "anonymous")
-
-    try:
-        # Chạy pipeline đồng bộ trong worker thread để không bao giờ block event loop (Camera MJPEG / /health)
-        result = await asyncio.to_thread(
-            pipeline.process_text,
-            text,
-            user_id=user_id,
-            home_id=req_home_id,
-        )
-    except Exception as e:
-        logger.exception("Pipeline error")
-        raise HTTPException(status_code=500, detail=str(e))
-
-    # Tối ưu hóa phản hồi giọng nói (Ưu tiên Base64 trả thẳng để phát tức thì < 5ms)
+async def _build_voice_response(result) -> VoiceCommandResponse:
+    """Đóng gói PipelineResult + tổng hợp giọng nói Base64 inline (< 5ms nếu trúng cache)."""
     audio_url = None
     audio_data = None
     if result.message:
@@ -365,8 +415,7 @@ async def process_voice_command(
             audio_data = f"data:{mime};base64,{base64.b64encode(cached_bytes).decode('ascii')}"
             audio_url = f"/api/voice/tts?text={urllib.parse.quote(clean_msg)}"
         else:
-            # 2. Nếu là lệnh kép (>= 2 lệnh con), ghép trực tiếp các file MP3 giọng Hoài My từ RAM cache (< 1ms)
-            #    Ngược lại gọi Edge-TTS Hoài My gọn (<= 1.8s), fallback Piper/gTTS, cuối cùng fallback câu chuẩn RAM cache.
+            # 2. Nếu là lệnh kép (>= 2 lệnh con), ghép trực tiếp các file MP3 từ RAM cache (< 1ms)
             synthesized_bytes = b""
             try:
                 sub_results = getattr(result, "sub_results", []) or []
@@ -387,8 +436,6 @@ async def process_voice_command(
                 logger.debug("Inline TTS synthesize skipped/timeout: %s", e)
 
             if not synthesized_bytes:
-                # 3. Lưới an toàn: lấy câu báo lỗi/phản hồi ngữ nghĩa tương ứng đã nạp sẵn trong RAM (< 2ms)
-                #    tránh tuyệt đối im lặng hoặc để Frontend gọi lại /api/voice/tts gây double-timeout!
                 fallback_bytes = tts_manager.get_fallback_cached_audio(
                     error_code=getattr(result, "error_code", None),
                     message=clean_msg,
@@ -429,6 +476,118 @@ async def process_voice_command(
         subCommands=sub_commands_data,
         needsFollowUp=bool(getattr(result, "needs_follow_up", False)),
     )
+
+
+@app.post("/api/voice/process", response_model=VoiceCommandResponse)
+async def process_voice_command(
+    request: VoiceCommandRequest,
+    x_api_key: str | None = Header(None, alias="X-API-Key"),
+    x_user_id: str | None = Header(None, alias="X-User-Id"),
+):
+    """
+    Xử lý lệnh voice dạng text (dùng cho nút lệnh nhanh, edge_runner và dự phòng Web Speech API).
+    """
+    _verify_api_key(x_api_key)
+
+    pipeline = _get_pipeline()
+
+    text = request.text.strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Text command is empty")
+
+    req_home_id = request.homeId or pipeline.home_id or os.environ.get("HESTA_HOME_ID", "")
+    user_id = request.userId or (x_user_id or "") or os.environ.get("HESTA_USER_ID", "")
+
+    logger.info("Processing command: '%s' (homeId=%s, userId=%s)", text, req_home_id, user_id or "anonymous")
+
+    try:
+        # Chạy pipeline đồng bộ trong worker thread để không bao giờ block event loop (Camera MJPEG / /health)
+        result = await asyncio.to_thread(
+            pipeline.process_text,
+            text,
+            user_id=user_id,
+            home_id=req_home_id,
+            snap=request.fuzzySnap,
+        )
+    except Exception as e:
+        logger.exception("Pipeline error")
+        raise HTTPException(status_code=500, detail=str(e))
+
+    return await _build_voice_response(result)
+
+
+@app.post("/api/voice/process-audio", response_model=VoiceCommandResponse)
+async def process_voice_audio(
+    request: Request,
+    homeId: str = "",
+    userId: str = "",
+    x_api_key: str | None = Header(None, alias="X-API-Key"),
+    x_user_id: str | None = Header(None, alias="X-User-Id"),
+):
+    """
+    Xử lý lệnh voice trực tiếp từ luồng WAV 16kHz PCM do trình duyệt ghi âm (100% Local Edge AI STT:
+    Sherpa-ONNX Zipformer VI INT8 — không gọi Google Web Speech API).
+    """
+    _verify_api_key(x_api_key)
+    audio_bytes = await request.body()
+    if not audio_bytes or len(audio_bytes) < 64:
+        raise HTTPException(status_code=400, detail="Audio payload is empty or too short")
+    if len(audio_bytes) > 15 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Audio payload exceeds 15MB limit")
+
+    pipeline = _get_pipeline()
+    req_home_id = homeId or pipeline.home_id
+    eff_user_id = userId or (x_user_id or "")
+
+    def _run_local_stt_and_pipeline():
+        t_total = time.perf_counter()
+        pcm = _decode_wav_bytes_to_16k(audio_bytes)
+        stt = _get_web_stt()
+        with _web_stt_lock:
+            stt_res = stt.transcribe(pcm)
+        transcript = (stt_res.text or "").strip()
+        logger.info(
+            "Web Audio STT (%s, %.0fms): '%s' (homeId=%s, userId=%s)",
+            stt.config.engine,
+            stt_res.duration_ms,
+            transcript,
+            req_home_id,
+            eff_user_id or "anonymous",
+        )
+        if not transcript:
+            from app.pipeline import PipelineResult
+            return PipelineResult(
+                success=False,
+                message="Không nghe rõ giọng nói. Bạn vui lòng bấm mic và nói lại nhé.",
+                transcript="",
+                error_code="NO_SPEECH",
+                status="FAILED",
+                total_duration_ms=round((time.perf_counter() - t_total) * 1000, 1),
+                step_durations={"stt_ms": stt_res.duration_ms},
+            )
+        res = pipeline.process_text(
+            transcript,
+            user_id=eff_user_id,
+            home_id=req_home_id,
+            snap=True,
+        )
+        res.step_durations = dict(res.step_durations or {})
+        res.step_durations["stt_ms"] = stt_res.duration_ms
+        res.total_duration_ms = round((time.perf_counter() - t_total) * 1000, 1)
+        return res
+
+    try:
+        result = await asyncio.to_thread(_run_local_stt_and_pipeline)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except FileNotFoundError as e:
+        logger.error("Local STT model missing: %s", e)
+        raise HTTPException(status_code=503, detail=f"Model STT cục bộ chưa sẵn sàng: {e}")
+    except Exception as e:
+        logger.exception("Process audio pipeline error")
+        raise HTTPException(status_code=500, detail=str(e))
+
+    return await _build_voice_response(result)
 
 
 if __name__ == "__main__":

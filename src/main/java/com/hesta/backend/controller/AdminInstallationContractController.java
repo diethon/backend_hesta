@@ -104,6 +104,30 @@ public class AdminInstallationContractController {
                 .build());
     }
 
+    @PostMapping("/{contractId}/offline-sign")
+    public ResponseEntity<ApiResponse<ContractDetailResponse>> recordOfflineSigning(
+            @AuthenticationPrincipal CustomUserDetails adminDetails,
+            @PathVariable UUID contractId,
+            @Valid @RequestBody OfflineSignRequest request) {
+        return ResponseEntity.ok(ApiResponse.<ContractDetailResponse>builder()
+                .code(1000)
+                .message("Đã ghi nhận khách ký hợp đồng trực tiếp")
+                .result(contractService.recordOfflineSigning(adminDetails.getId(), contractId, request))
+                .build());
+    }
+
+    @PostMapping("/{contractId}/offline-signature")
+    public ResponseEntity<ApiResponse<ContractDetailResponse>> attachOfflineSignature(
+            @AuthenticationPrincipal CustomUserDetails adminDetails,
+            @PathVariable UUID contractId,
+            @Valid @RequestBody AttachOfflineSignatureRequest request) {
+        return ResponseEntity.ok(ApiResponse.<ContractDetailResponse>builder()
+                .code(1000)
+                .message("Đã bổ sung chữ ký khách hàng")
+                .result(contractService.attachOfflineSignature(adminDetails.getId(), contractId, request))
+                .build());
+    }
+
     @PostMapping("/{contractId}/deposit/reject")
     public ResponseEntity<ApiResponse<ContractDetailResponse>> rejectDeposit(
             @AuthenticationPrincipal CustomUserDetails adminDetails,

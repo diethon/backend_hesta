@@ -26,3 +26,56 @@ intent:
   mapping_file: "intents_vi.json"
   min_confidence: 68.0
   context_ttl_seconds: 45
+# ---- Chế độ edge Orange Pi: python run.py --edge (không ảnh hưởng server.py) ----
+wake_word:
+  engine: "template"         # "template" = mẫu giọng MFCC+DTW (khuyên dùng) | "whisper" = Whisper tiny + so khớp chữ
+  template:
+    templates_dir: "wake_templates"   # ghi mẫu: python scripts/edge_mic_check.py --enroll 5 --label hesta
+    threshold: 12.5          # khoảng cách DTW tối đa (đo thật 2026-12-01: wake 9.8–12.6, câu thường ≥14.3)
+  keyword: "hesta"
+  min_score: 80              # rapidfuzz ratio trên chuỗi bỏ dấu
+  min_segment_s: 0.25
+  max_segment_s: 8.0         # đoạn nói dài hơn (TV, trò chuyện) → bỏ, không chạy Whisper
+  check_window_s: 2.0        # chỉ đưa 2s đầu vào Whisper tiny
+  cooldown_s: 1.5
+  stt:                       # Whisper dùng cho wake word
+    model_size: tiny
+    cpu_threads: 1
+edge:
+  server_url: "http://127.0.0.1:8001"
+  ready_texts: ["Hét ta nghe", "Hét ta đây", "Dạ, em nghe", "Dạ"]  # viết "Hét ta" (2 tiếng) để TTS tiếng Việt đọc đúng
+  listen_timeout_s: 5.0
+  max_command_s: 10.0
+  playback_tail_ms: 200      # tắt mic thêm sau khi phát (laptop 200; loa Bluetooth trên Pi nên 400)
+  command_max_silence_ms: 600  # câu lệnh: ngắt sau 600ms im lặng (cân bằng phản hồi nhanh và tránh cắt câu)
+  player_cmd: ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", "-i", "pipe:0"]
+  nice: 10
+  wake_cpu_cores: []         # VD [2, 3] (A55) — đặt sau khi đo trên Pi
+  command_cpu_cores: []      # VD [6, 7] (A76)
+  preload_command_model: true
+  command_idle_unload_s: 0   # >0: giải phóng model STT lệnh sau N giây không dùng
+  command_stt:
+    # Sherpa-ONNX Zipformer tiếng Việt INT8 (70.000 giờ tiếng Việt, ~73MB):
+    # nhanh gấp ~40-50 lần Whisper small (~50-90ms thay vì ~3100ms), không ảo giác YouTube.
+    # Muốn quay lại Whisper chỉ cần đổi engine: "faster_whisper".
+    engine: "sherpa_zipformer"
+    model_dir: "models/stt/sherpa-onnx-zipformer-vi-int8-2025-04-20"
+    cpu_threads: 2           # Pi giữ 2 để chừa core cho fall detection
+    decoding_method: "modified_beam_search"
+    max_active_paths: 4
+    hotwords_score: 2.0
+    pad_head_ms: 250
+    pad_tail_ms: 500
+    normalize_peak: 0.8
+    hotwords: "cửa cuốn, mở cửa cuốn, đóng cửa cuốn, dừng cửa cuốn, đèn chiếu, phòng khách, phòng ngủ, phòng bếp, độ sáng, điều hòa, ổ cắm, bật đèn, tắt đèn, tắt quạt, tắt điều hòa, kịch bản, chế độ, buồn ngủ, chơi game, rèm, quạt, bật, tắt"
+  mic:
+    device: "USB"            # chuỗi con tên mic (arecord -l / --list); mic laptop: "Realtek"; trống = mặc định
+    post_playback_mute_ms: 150
+    chunk_ms: 80
+  audio_gate:
+    preroll_ms: 240
+    max_silence_ms: 480
+tts:
+  # gtts = giọng Google (Đức chọn giữ, 2026-12-01; cần internet, ~0.5s/câu mới, có cache đĩa)
+  # hoaimy = edge-tts Hoài My (Microsoft) | piper = offline 100%
+  primary_engine: gtts
