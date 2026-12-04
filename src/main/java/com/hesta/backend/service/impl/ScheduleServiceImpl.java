@@ -62,7 +62,11 @@ public class ScheduleServiceImpl implements ScheduleService {
         SceneSchedule schedule = scheduleId == null ? SceneSchedule.builder().scene(scene).build()
                 : sceneSchedules.findById(scheduleId).filter(item -> item.getScene().getId().equals(sceneId))
                 .orElseThrow(() -> new AppException(ErrorCode.SCENE_SCHEDULE_NOT_FOUND));
-        schedule.setScheduledTime(request.getScheduledTime().withNano(0));
+        LocalTime time = request.getScheduledTime().withNano(0);
+        rejectOverlap(time, days, sceneSchedules.findAllBySceneIdOrderByScheduledTimeAsc(sceneId).stream()
+                .filter(other -> !other.getId().equals(scheduleId))
+                .map(other -> new Slot(other.getScheduledTime(), other.getRepeatDays())).toList());
+        schedule.setScheduledTime(time);
         schedule.setRepeatDays(days);
         schedule.setActive(request.getActive());
         return response(sceneSchedules.save(schedule));
@@ -107,7 +111,11 @@ public class ScheduleServiceImpl implements ScheduleService {
                 : ruleSchedules.findById(scheduleId).filter(item -> item.getRule().getId().equals(ruleId))
                 .orElseThrow(() -> new AppException(ErrorCode.SCENE_SCHEDULE_NOT_FOUND));
         if (!request.getActive()) requireAnotherActiveTime(schedule);
-        schedule.setScheduledTime(request.getScheduledTime().withNano(0));
+        LocalTime time = request.getScheduledTime().withNano(0);
+        rejectOverlap(time, days, ruleSchedules.findAllByRuleIdOrderByScheduledTimeAsc(ruleId).stream()
+                .filter(other -> !other.getId().equals(scheduleId))
+                .map(other -> new Slot(other.getScheduledTime(), other.getRepeatDays())).toList());
+        schedule.setScheduledTime(time);
         schedule.setRepeatDays(days);
         schedule.setActive(request.getActive());
         return response(ruleSchedules.save(schedule));
@@ -145,19 +153,36 @@ public class ScheduleServiceImpl implements ScheduleService {
         }
         List<AutomationSchedule> existing = ruleSchedules.findAllByRuleIdOrderByScheduledTimeAsc(rule.getId());
         java.util.Set<UUID> kept = new HashSet<>();
+        List<Slot> accepted = new java.util.ArrayList<>();
         for (ScheduleRequest request : requests) {
             Short[] days = validate(request);
+            LocalTime time = request.getScheduledTime().withNano(0);
+            rejectOverlap(time, days, accepted);
+            accepted.add(new Slot(time, days));
             AutomationSchedule schedule = request.getId() == null ? AutomationSchedule.builder().rule(rule).build()
                     : existing.stream().filter(item -> item.getId().equals(request.getId())).findFirst()
                     .orElseThrow(() -> new AppException(ErrorCode.SCENE_SCHEDULE_NOT_FOUND));
             if (schedule.getId() != null && !kept.add(schedule.getId())) throw new AppException(ErrorCode.SCENE_SCHEDULE_INVALID);
-            schedule.setScheduledTime(request.getScheduledTime().withNano(0));
+            schedule.setScheduledTime(time);
             schedule.setRepeatDays(days);
             schedule.setActive(request.getActive());
             ruleSchedules.save(schedule);
         }
         existing.stream().filter(item -> !kept.contains(item.getId())).forEach(ruleSchedules::delete);
         ruleSchedules.flush(); // the caller counts active times right after
+    }
+
+    private record Slot(LocalTime time, Short[] days) {}
+
+    /** Two times of one scene/rule must not fire at the same second on a shared day (no days = every day). */
+    private static void rejectOverlap(LocalTime time, Short[] days, List<Slot> others) {
+        for (Slot other : others) {
+            if (!other.time().withNano(0).equals(time)) continue;
+            if (days.length == 0 || other.days() == null || other.days().length == 0
+                    || Arrays.stream(days).anyMatch(Arrays.asList(other.days())::contains)) {
+                throw new AppException(ErrorCode.SCHEDULE_TIME_DUPLICATE);
+            }
+        }
     }
 
     private Scene scene(UUID homeId, UUID sceneId) {
