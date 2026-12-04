@@ -95,7 +95,7 @@ class InternalDeviceControllerTest {
 
     @Test
     void executeAction_unauthenticated_whenHomeHasCustomMember_throws403() {
-        when(deviceRepository.findById(deviceId)).thenReturn(Optional.of(device));
+        when(deviceRepository.findByIdWithNode(deviceId)).thenReturn(Optional.of(device));
 
         HomeMember customMember = HomeMember.builder()
                 .status(MemberStatus.ACTIVE)
@@ -119,7 +119,7 @@ class InternalDeviceControllerTest {
 
     @Test
     void executeAction_unauthenticated_whenHomeHasOnlyAllMembers_allowsVoiceControl() {
-        when(deviceRepository.findById(deviceId)).thenReturn(Optional.of(device));
+        when(deviceRepository.findByIdWithNode(deviceId)).thenReturn(Optional.of(device));
 
         HomeMember ownerMember = HomeMember.builder()
                 .status(MemberStatus.ACTIVE)
