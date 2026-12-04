@@ -36,6 +36,8 @@ public enum ErrorCode {
     SCENE_SCHEDULE_INVALID(1119, "Scene schedule is invalid", HttpStatus.BAD_REQUEST),
     SCENE_SCHEDULE_NOT_FOUND(1131, "Scene schedule not found", HttpStatus.NOT_FOUND),
     SCENE_IN_USE(1132, "Scene is used by an automation rule", HttpStatus.CONFLICT),
+    SCENE_ACTION_DUPLICATE(1133, "Kịch bản đã có hành động này cho cùng thiết bị", HttpStatus.CONFLICT),
+    SCHEDULE_TIME_DUPLICATE(1134, "Trùng giờ với một lịch chạy khác vào cùng ngày", HttpStatus.CONFLICT),
 
     // Automation and behavior prototypes
     AUTOMATION_RULE_NOT_FOUND(1200, "Automation rule not found", HttpStatus.NOT_FOUND),

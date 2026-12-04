@@ -341,6 +341,24 @@ class SceneServiceTest {
                 .containsExactly("OPEN", "SET_TEMPERATURE", "SET_MODE", "SET_FAN", "SET_SWING");
     }
 
+    @Test
+    void rejectsTheSameActionTwiceOnOneDevice() {
+        when(homeAuthorizationService.requireSceneManagement(userId, homeId)).thenReturn(home);
+        when(deviceRepository.findAllById(any())).thenReturn(List.of(device));
+        CreateSceneRequest request = CreateSceneRequest.builder().name("Twice").enabled(true)
+                .actions(List.of(actionRequest(deviceId, "TURN_ON", null, 0), actionRequest(deviceId, "turn_on", null, 1)))
+                .build();
+
+        assertError(() -> sceneService.createScene(userId, homeId, request), ErrorCode.SCENE_ACTION_DUPLICATE);
+
+        scene.getActions().add(persistedAction(UUID.randomUUID(), "TURN_ON", 0));
+        when(sceneRepository.findByIdAndHomeId(sceneId, homeId)).thenReturn(Optional.of(scene));
+        when(deviceRepository.findById(deviceId)).thenReturn(Optional.of(device));
+        assertError(() -> sceneService.addAction(userId, homeId, sceneId, actionRequest(deviceId, "TURN_ON", null, 1)),
+                ErrorCode.SCENE_ACTION_DUPLICATE);
+        verify(sceneRepository, never()).saveAndFlush(any());
+    }
+
     private SceneActionRequest actionRequest(
             UUID targetDeviceId,
             String action,

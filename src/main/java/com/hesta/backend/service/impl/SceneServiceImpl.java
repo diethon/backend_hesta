@@ -175,6 +175,9 @@ public class SceneServiceImpl implements SceneService {
         }
 
         SceneAction newAction = buildAction(scene, home, request);
+        List<SceneAction> withNew = new ArrayList<>(scene.getActions());
+        withNew.add(newAction);
+        rejectDuplicateActions(withNew);
         deferOrderConstraintIfNeeded(scene.getActions().size() + 1);
         for (SceneAction existingAction : scene.getActions()) {
             if (existingAction.getOrder() >= request.getOrder()) {
@@ -243,7 +246,18 @@ public class SceneServiceImpl implements SceneService {
         requests.stream()
                 .sorted(Comparator.comparingInt(SceneActionRequest::getOrder))
                 .forEach(request -> actions.add(buildAction(scene, home, request, devices.get(request.getTargetDeviceId()))));
+        rejectDuplicateActions(actions);
         return actions;
+    }
+
+    /** The same command twice on one device is a mistake (the second either repeats or silently overrides the first). */
+    private void rejectDuplicateActions(List<SceneAction> actions) {
+        Set<String> seen = new HashSet<>();
+        for (SceneAction action : actions) {
+            if (!seen.add(action.getTargetDevice().getId() + "|" + action.getAction())) {
+                throw new AppException(ErrorCode.SCENE_ACTION_DUPLICATE);
+            }
+        }
     }
 
     private SceneAction buildAction(Scene scene, Home home, SceneActionRequest request) {
