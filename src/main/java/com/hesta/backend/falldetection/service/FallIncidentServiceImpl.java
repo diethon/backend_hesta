@@ -265,12 +265,12 @@ public class FallIncidentServiceImpl implements FallIncidentService {
         messagingTemplate.ifPresent(template -> {
             if (homeMemberRepository == null) return;
             try {
-                // Only active members of the incident's home receive it (STOMP principal name = email).
+                // STOMP principals use user UUIDs.
                 List<String> recipients = homeMemberRepository.findByHomeIdWithUser(incident.getHomeId()).stream()
                         .filter(m -> m.getStatus() == com.hesta.backend.enums.MemberStatus.ACTIVE)
-                        .map(m -> m.getUser().getEmail())
+                        .map(m -> m.getUser().getId().toString())
                         .toList();
-                recipients.forEach(email -> template.convertAndSendToUser(email, USER_FALL_DESTINATION, incident));
+                recipients.forEach(userId -> template.convertAndSendToUser(userId, USER_FALL_DESTINATION, incident));
                 log.info("[STOMP WS] Đã gửi sự kiện té ngã tới {} thành viên của nhà {}", recipients.size(), incident.getHomeId());
             } catch (Exception e) {
                 log.warn("[STOMP WS] Không thể broadcast sự kiện: {}", e.getMessage());

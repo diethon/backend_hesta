@@ -625,6 +625,8 @@ class FallDetectorEngine:
             return False
         try:
             client = mqtt.Client(client_id=f"hesta_edge_ai_{self.device_id}")
+            if config.MQTT_USERNAME:
+                client.username_pw_set(config.MQTT_USERNAME, config.MQTT_PASSWORD)
             status_topic = f"hesta/nodes/{self.device_id}/status"
             client.will_set(status_topic, "OFFLINE", qos=1, retain=True)
             client.max_queued_messages_set(100)
