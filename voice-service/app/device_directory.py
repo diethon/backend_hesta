@@ -203,7 +203,7 @@ class DeviceDirectory:
             "water_pump": {"water_pump", "pump"},
             "curtain": {"curtain", "blind", "shade", "curtain_motor", "motorized_curtain", "rem", "rem_cua", "rem_2_manh"},
             "gate": {"gate", "rolling_door", "garage_door"},
-            "socket": {"socket", "plug", "outlet"},
+            "socket": {"socket", "plug", "outlet", "smart_plug"},
             "speaker": {"speaker", "audio"},
         }
 
@@ -237,7 +237,10 @@ class DeviceDirectory:
 
                     if any(w in db_name for w in ["quạt", "fan"]):
                         types_to_register.add("fan")
-                    if any(w in db_name for w in ["điều hòa", "điều hoà", "máy lạnh", "ac"]):
+                    # Bộ điều khiển IR điều hòa (AC_REMOTE) không phải là cái điều hòa: nếu đăng ký nó
+                    # là air_conditioner thì "bật điều hòa" luôn bị hỏi lại "nhà có 2 điều hòa".
+                    if db_type not in {"ac_remote"} and any(
+                            w in db_name for w in ["điều hòa", "điều hoà", "máy lạnh", "ac"]):
                         types_to_register.add("air_conditioner")
                     is_gate_or_curtain = (
                         db_type in TYPE_ALIASES["gate"]
@@ -280,7 +283,7 @@ class DeviceDirectory:
                         device_id=str(dev["id"]),
                         device_name=dev.get("name", ""),
                         device_type=t,
-                        room_name=str(dev.get("roomName", dev.get("room", ""))).strip().lower(),
+                        room_name=str(dev.get("roomName") or dev.get("room") or "").strip().lower(),
                         home_id=str(dev.get("homeId", dev.get("home_id", ""))),
                         settings=dev_settings,
                         status=dev_status,

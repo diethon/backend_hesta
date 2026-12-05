@@ -1,8 +1,10 @@
 package com.hesta.backend.controller;
 
+import com.hesta.backend.dto.request.GestureSettingsUpdateRequest;
 import com.hesta.backend.dto.request.GestureShortcutsUpdateRequest;
 import com.hesta.backend.dto.response.ApiResponse;
 import com.hesta.backend.dto.response.GestureCatalogResponse;
+import com.hesta.backend.dto.response.GestureSettingsResponse;
 import com.hesta.backend.dto.response.GestureTargetsResponse;
 import com.hesta.backend.dto.response.HomeGestureShortcutsResponse;
 import com.hesta.backend.security.CustomUserDetails;
@@ -23,7 +25,8 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.UUID;
 
 /**
- * Gesture AI: catalog (gestures + fixed default gestures) and per-home user shortcuts.
+ * Gesture AI: catalog (gestures + fixed default gestures), per-home user shortcuts and settings
+ * (idle timeout, devices excluded from gesture control).
  * Read: any active home member (also used by the perception service). Write: home OWNER only.
  */
 @RestController
@@ -74,5 +77,24 @@ public class GestureShortcutController {
             @PathVariable UUID homeId) {
         return ApiResponse.<GestureTargetsResponse>builder()
                 .result(gestureShortcutService.getTargets(userDetails.getId(), homeId)).build();
+    }
+
+    @GetMapping("/homes/{homeId}/gesture-settings")
+    @HomeAccessPolicy(value = AccessPolicyType.HOME_ACCESS, description = "Members read, perception service syncs")
+    public ApiResponse<GestureSettingsResponse> getSettings(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @PathVariable UUID homeId) {
+        return ApiResponse.<GestureSettingsResponse>builder()
+                .result(gestureShortcutService.getSettings(userDetails.getId(), homeId)).build();
+    }
+
+    @PutMapping("/homes/{homeId}/gesture-settings")
+    @HomeAccessPolicy(AccessPolicyType.HOME_OWNER)
+    public ApiResponse<GestureSettingsResponse> updateSettings(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @PathVariable UUID homeId,
+            @Valid @RequestBody GestureSettingsUpdateRequest request) {
+        return ApiResponse.<GestureSettingsResponse>builder()
+                .result(gestureShortcutService.updateSettings(userDetails.getId(), homeId, request)).build();
     }
 }

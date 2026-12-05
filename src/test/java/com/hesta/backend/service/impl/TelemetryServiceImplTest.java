@@ -33,6 +33,17 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 class TelemetryServiceImplTest {
 
+    @Test
+    void digitalSmokeZeroOrOneBecomesDetectorFlag_ppmStaysSmoke() {
+        TelemetryPayload one = new TelemetryPayload("n", "d", "smoke", BigDecimal.ONE, "ppm");
+        TelemetryServiceImpl.normalizeSmokeFlag(one);
+        assertEquals("smoke_detected", one.getMetricType());
+
+        TelemetryPayload ppm = new TelemetryPayload("n", "d", "smoke", new BigDecimal("350"), "ppm");
+        TelemetryServiceImpl.normalizeSmokeFlag(ppm);
+        assertEquals("smoke", ppm.getMetricType());
+    }
+
     @Mock
     private DeviceRepository deviceRepository;
 
@@ -382,5 +393,60 @@ class TelemetryServiceImplTest {
         } finally {
             org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
         }
+    }
+
+    @Test
+    void processTelemetry_SameValueAsCurrentState_SkipsReadingButRefreshesLastSeen() {
+        Map<String, Object> state = new HashMap<>();
+        state.put("MOTION_SENSOR", 0);
+        Device device = Device.builder()
+                .id(UUID.randomUUID())
+                .name("PIR")
+                .deviceType("MOTION_SENSOR")
+                .currentState(state)
+                .build();
+        when(deviceRepository.findByNodeCodeAndName("ESP32-001", "PIR-01")).thenReturn(Optional.of(device));
+
+        TelemetryPayload payload = TelemetryPayload.builder()
+                .nodeId("ESP32-001")
+                .deviceId("PIR-01")
+                .metricType("MOTION_SENSOR")
+                .value(new BigDecimal("0"))
+                .unit("boolean")
+                .build();
+
+        telemetryService.processTelemetry("hesta/nodes/ESP32-001/devices/PIR-01/telemetry", payload);
+
+        verify(sensorReadingRepository, never()).save(any(SensorReading.class));
+        verify(deviceRepository).save(device);
+        assertEquals(DeviceStatus.ONLINE, device.getStatus());
+        assertNotNull(device.getLastSeen());
+    }
+
+    @Test
+    void processTelemetry_ChangedValue_PersistsReading() {
+        Map<String, Object> state = new HashMap<>();
+        state.put("MOTION_SENSOR", 0);
+        Device device = Device.builder()
+                .id(UUID.randomUUID())
+                .name("PIR")
+                .deviceType("MOTION_SENSOR")
+                .currentState(state)
+                .build();
+        when(deviceRepository.findByNodeCodeAndName("ESP32-001", "PIR-01")).thenReturn(Optional.of(device));
+        when(sensorReadingRepository.save(any(SensorReading.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        TelemetryPayload payload = TelemetryPayload.builder()
+                .nodeId("ESP32-001")
+                .deviceId("PIR-01")
+                .metricType("MOTION_SENSOR")
+                .value(new BigDecimal("1"))
+                .unit("boolean")
+                .build();
+
+        telemetryService.processTelemetry("hesta/nodes/ESP32-001/devices/PIR-01/telemetry", payload);
+
+        verify(sensorReadingRepository).save(any(SensorReading.class));
+        assertEquals(new BigDecimal("1"), device.getCurrentState().get("MOTION_SENSOR"));
     }
 }

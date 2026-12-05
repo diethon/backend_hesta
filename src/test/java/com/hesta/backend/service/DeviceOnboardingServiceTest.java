@@ -229,12 +229,34 @@ class DeviceOnboardingServiceTest {
     }
 
     @Test
+    @DisplayName("Resolve QR still works when watchdog flipped an unclaimed device (no room) to OFFLINE")
+    void resolveQrToken_OfflineWithoutRoom_StillClaimable() {
+        Device device = Device.builder()
+                .id(deviceId)
+                .name("Den")
+                .deviceType("LIGHT")
+                .status(DeviceStatus.OFFLINE)
+                .build();
+        DeviceRegistrationToken token = DeviceRegistrationToken.builder()
+                .device(device)
+                .expiresAt(OffsetDateTime.now().plusDays(2))
+                .build();
+        when(tokenRepository.findByTokenHashWithDevice(anyString())).thenReturn(Optional.of(token));
+
+        var preview = onboardingService.resolveQrToken("some-token");
+
+        assertThat(preview.getDeviceId()).isEqualTo(deviceId);
+        assertThat(preview.getStatus()).isEqualTo(DeviceStatus.UNCLAIMED.name());
+    }
+
+    @Test
     @DisplayName("User claim device already claimed throws DEVICE_ALREADY_CLAIMED")
     void claimDevice_AlreadyClaimed_ThrowsError() {
         String rawToken = "valid-token";
         Device device = Device.builder()
                 .id(deviceId)
                 .status(DeviceStatus.ONLINE)
+                .room(Room.builder().id(roomId).build())
                 .build();
 
         DeviceRegistrationToken token = DeviceRegistrationToken.builder()

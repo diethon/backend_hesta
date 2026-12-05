@@ -317,6 +317,41 @@ class AnomalyDetectionServiceTest {
     }
 
     @Test
+    @DisplayName("Flame detector: 0 is safe, 1 raises CRITICAL FIRE_DETECTED at once")
+    void evaluateReading_FlameDetected_RaisesCriticalImmediately() {
+        when(anomalyRepository.findByDeviceIdAndAnomalyTypeAndStatusIn(eq(deviceId), eq(AnomalyType.FIRE_DETECTED), any()))
+                .thenReturn(Optional.empty());
+        when(anomalyRepository.save(any(DeviceAnomaly.class))).thenAnswer(invocation -> {
+            DeviceAnomaly a = invocation.getArgument(0);
+            a.setId(UUID.randomUUID());
+            return a;
+        });
+
+        service.evaluateReading(device, "flame", BigDecimal.ZERO, OffsetDateTime.now(), 601L);
+        verify(anomalyRepository, never()).save(any());
+
+        service.evaluateReading(device, "flame", BigDecimal.ONE, OffsetDateTime.now(), 602L);
+        ArgumentCaptor<DeviceAnomaly> captor = ArgumentCaptor.forClass(DeviceAnomaly.class);
+        verify(anomalyRepository).save(captor.capture());
+        assertThat(captor.getValue().getAnomalyType()).isEqualTo(AnomalyType.FIRE_DETECTED);
+        assertThat(captor.getValue().getSeverity()).isEqualTo(SeverityLevel.CRITICAL);
+        verify(eventPublisher).publishEvent(any(AnomalyRaisedEvent.class));
+    }
+
+    @Test
+    @DisplayName("Digital smoke flag raises CRITICAL SMOKE_DETECTED at once")
+    void evaluateReading_SmokeDetectedFlag_RaisesCritical() {
+        when(anomalyRepository.findByDeviceIdAndAnomalyTypeAndStatusIn(eq(deviceId), eq(AnomalyType.SMOKE_DETECTED), any()))
+                .thenReturn(Optional.empty());
+        when(anomalyRepository.save(any(DeviceAnomaly.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        service.evaluateReading(device, "smoke_detected", BigDecimal.ONE, OffsetDateTime.now(), 701L);
+
+        verify(anomalyRepository).save(argThat(a -> a.getAnomalyType() == AnomalyType.SMOKE_DETECTED
+                && a.getSeverity() == SeverityLevel.CRITICAL));
+    }
+
+    @Test
     @DisplayName("Temperature thresholds: 45 is normal, 52 triggers HIGH after 2 streaks, 70 triggers CRITICAL")
     void evaluateReading_TemperatureThresholds_Warn50_Critical65() {
         OffsetDateTime now = OffsetDateTime.now();

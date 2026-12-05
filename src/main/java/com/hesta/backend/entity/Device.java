@@ -241,6 +241,15 @@ public class Device {
 
         if (directMatch) return true;
 
+        // Firmware commands that stored capabilities predate: the servo door's angle, the TV remote keys
+        // and the garage light's auto mode (only that light reports "autoLight").
+        String type = this.deviceType == null ? "" : this.deviceType.trim().toUpperCase(java.util.Locale.ROOT);
+        String upper = action == null ? "" : action.trim().toUpperCase(java.util.Locale.ROOT);
+        if (("SET_ANGLE".equals(upper) || "SET_POSITION".equals(upper)) && "DOOR".equals(type)) return true;
+        if (java.util.Set.of("VOL_UP", "VOL_DOWN", "MUTE", "CH_UP", "CH_DOWN").contains(upper) && "TV".equals(type)) return true;
+        if (("ENABLE_AUTO_LIGHT".equals(upper) || "DISABLE_AUTO_LIGHT".equals(upper))
+                && this.currentState != null && this.currentState.containsKey("autoLight")) return true;
+
         if ("TOGGLE".equalsIgnoreCase(action)) {
 
             return this.capabilities.values().stream()

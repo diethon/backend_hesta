@@ -82,7 +82,8 @@ public class DeviceOnboardingServiceImpl implements DeviceOnboardingService {
                 .orElseGet(() -> {
                     EdgeNode newNode = EdgeNode.builder()
                             .nodeCode(nodeCode)
-                            .status(EdgeNodeStatus.ONLINE)
+                            // Node chưa từng kết nối MQTT -> OFFLINE cho tới khi thiết bị thật online
+                            .status(EdgeNodeStatus.OFFLINE)
                             .home(null) // Để trống nhà/phòng
                             .build();
                     return edgeNodeRepository.save(newNode);
@@ -241,7 +242,7 @@ public class DeviceOnboardingServiceImpl implements DeviceOnboardingService {
         if (device == null) {
             throw new AppException(ErrorCode.DEVICE_NOT_FOUND);
         }
-        if (device.getStatus() != DeviceStatus.UNCLAIMED) {
+        if (isClaimed(device)) {
             throw new AppException(ErrorCode.DEVICE_ALREADY_CLAIMED);
         }
 
@@ -251,8 +252,9 @@ public class DeviceOnboardingServiceImpl implements DeviceOnboardingService {
                 .deviceType(device.getDeviceType())
                 .model(device.getModel())
                 .serialNumber(device.getSerialNumber())
-                .status(device.getStatus().name())
+                .status(DeviceStatus.UNCLAIMED.name())
                 .nodeCode(device.getNode() != null ? device.getNode().getNodeCode() : null)
+                .nodeId(device.getNode() != null ? device.getNode().getId() : null)
                 .build();
     }
 
@@ -284,7 +286,7 @@ public class DeviceOnboardingServiceImpl implements DeviceOnboardingService {
         }
 
         Device device = token.getDevice();
-        if (device.getStatus() != DeviceStatus.UNCLAIMED) {
+        if (isClaimed(device)) {
             throw new AppException(ErrorCode.DEVICE_ALREADY_CLAIMED);
         }
 
@@ -313,9 +315,9 @@ public class DeviceOnboardingServiceImpl implements DeviceOnboardingService {
                                     .nodeCode(nodeCode)
                                     .status(EdgeNodeStatus.ONLINE)
                                     .build()));
-        } else if (request.getNodeCode() != null && !request.getNodeCode().trim().isEmpty()) {
-            edgeNode.setNodeCode(request.getNodeCode().trim());
         }
+        // Device đã có node riêng do admin tạo kèm QR -> giữ nguyên node_code, không đổi theo request.
+        // (App cũ gửi cứng "esp32-001" làm mọi node trong một nhà trùng node_code -> vi phạm unique.)
 
         edgeNode.setHome(home);
         edgeNode.setStatus(EdgeNodeStatus.ONLINE);
@@ -348,6 +350,15 @@ public class DeviceOnboardingServiceImpl implements DeviceOnboardingService {
         }
         log.info("Device [{}] claimed successfully as [{}] in room [{}]", saved.getId(), saved.getName(), room.getName());
         return DeviceResponse.fromEntity(saved);
+    }
+
+    /**
+     * Thiết bị chỉ được coi là đã thêm vào nhà khi đã có phòng (claim luôn gán phòng).
+     * Không dựa riêng vào status vì watchdog MQTT có thể đã đổi UNCLAIMED -> OFFLINE/ONLINE
+     * cho thiết bị mới tạo (dữ liệu cũ trước bản sửa này).
+     */
+    private static boolean isClaimed(Device device) {
+        return device.getStatus() != DeviceStatus.UNCLAIMED && device.getRoom() != null;
     }
 
     private QrTokenBundle createTokenBundle(Device device, User admin) {

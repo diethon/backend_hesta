@@ -259,6 +259,23 @@ def normalize_spoken_numbers(text: str) -> str:
     )
     for pat, rep in VI_SPOKEN_NUMBERS:
         res = re.sub(pat, rep, res)
+    # Số đơn lẻ 1-9 bằng chữ tiếng Việt đứng trước đơn vị ("hai độ" -> "2 độ", "ba phút" -> "3 phút")
+    # hoặc ngay sau từ chỉ mức ("mức ba" -> "mức 3") — cực kỳ quan trọng cho STT tiếng Việt (Zipformer/Web)
+    _single_units = {
+        "một": "1", "hai": "2", "ba": "3", "bốn": "4", "tư": "4",
+        "năm": "5", "sáu": "6", "bảy": "7", "bẩy": "7", "tám": "8", "chín": "9",
+    }
+    _single_pat = "|".join(_single_units.keys())
+    res = re.sub(
+        rf"\b({_single_pat})(?=\s*(?:độ|phần\s+trăm|%|phút|giây|tiếng|giờ)\b)",
+        lambda m: _single_units[m.group(1)],
+        res,
+    )
+    res = re.sub(
+        rf"\b(mức|số|cấp|tốc\s+độ)\s+({_single_pat})\b",
+        lambda m: f"{m.group(1)} {_single_units[m.group(2)]}",
+        res,
+    )
     return res
 
 
@@ -274,6 +291,7 @@ class IntentResult:
     raw_text: str = ""             # Câu gốc
     device_name_hint: str = ""     # VD: "ngủ" (đèn ngủ), "trần" (đèn trần), "bàn" (đèn bàn)
     scene_query: str = ""          # VD: "1", "chào buổi sáng", "nghỉ trưa" (khi device_type == "scene")
+    excluded_rooms: list[str] = field(default_factory=list)  # VD: ["Phòng khách"] khi nói "tắt tất cả đèn trừ phòng khách"
 
 
 # Danh sách số từ 1-10 và thứ tự dạng chữ tiếng Việt cho tên/số thứ tự kịch bản
@@ -332,6 +350,17 @@ _CONTROL_VERB_RE = re.compile(
     r"\b(?:bật|bat|tắt|tat|mở|mo|đóng|dong|chạy|chay|kích\s+hoạt|kich\s+hoat|dừng|dung|hủy|huy|ngưng|ngung|chỉnh|chinh|đặt|dat|tăng|tang|giảm|giam|đổi|doi|chuyển|chuyen)\b",
     re.IGNORECASE,
 )
+_SCENE_NOUN_RE = re.compile(r"^(?:kịch\s+bản|kich\s+ban|chế\s+độ|che\s+do|ngữ\s+cảnh)\b", re.IGNORECASE)
+
+
+def _scene_needs_verb(inner_cmd: str) -> str:
+    """'đặt kịch bản đi ngủ sau 2 phút' → regex hẹn giờ đã nuốt 'đặt', còn 'kịch bản đi ngủ'
+    không có động từ → thêm 'bật' để lệnh con chạy kịch bản."""
+    if inner_cmd and not _CONTROL_VERB_RE.search(inner_cmd) and _SCENE_NOUN_RE.match(inner_cmd):
+        return "bật " + inner_cmd
+    return inner_cmd
+
+
 _CANCEL_CONTEXT_RE = re.compile(
     r"^(?:hủy\s+lệnh|hủy\s+bỏ|thôi\s+(?:bỏ\s+qua|không\s+cần(?:\s+nữa)?|đừng\s+làm(?:\s+gì)?)|bỏ\s+qua(?:\s+đi)?|đừng\s+làm\s+gì(?:\s+cả)?|không\s+cần\s+nữa)$",
     re.IGNORECASE,
@@ -1044,6 +1073,11 @@ class IntentMapper:
                 elif 1 <= value <= 10 and is_relative_temp_cmd:
                     # VD: "tăng nhiệt độ điều hòa lên 2 độ", "giảm đi 1 độ" → TUYỆT ĐỐI giữ tương đối (amount), không đặt 2°C!
                     params["amount"] = value
+                    # "tăng nhiệt độ điều hòa DAIKIN lên 2 độ": tên hãng làm pattern khớp SET_TEMPERATURE
+                    # → giữ nghĩa tương đối theo động từ tăng/giảm (không đặt 2°C, không giữ SET + amount)
+                    if action not in {"INCREASE_TEMPERATURE", "DECREASE_TEMPERATURE"}:
+                        action = ("DECREASE_TEMPERATURE" if re.search(r"\b(?:giảm|hạ)\b", text_num)
+                                  else "INCREASE_TEMPERATURE")
                     logger.info("Param: nhiệt độ tương đối → amount=%d", value)
                 elif has_absolute_keyword:
                     action = "SET_TEMPERATURE"
@@ -1435,12 +1469,13 @@ class IntentMapper:
 
         # 4. Hẹn giờ chạy sau X giây/phút/giờ ("hẹn giờ tắt đèn phòng khách sau 10 phút", "bật kịch bản ... sau 30 phút nữa nhé")
         m_after = re.match(
-            rf"^(?:(?:hãy|xin)\s+)?(?:(?:đặt|tạo)\s+)?(?:hẹn\s+giờ\s+)?(.+?)\s+(?:sau|trong)\s+({dur_pattern})(?:\s+(?:nữa|đi|nhé|nha|nhỉ|ạ|giùm|dùm|hộ|luôn|ngay))*$",
+            rf"^(?:(?:hãy|xin)\s+)?(?:(?:đặt|tạo)\s+)?(?:hẹn\s+giờ\s+)?(.+?)\s+(?:sau|trong)\s+({dur_pattern})(?:\s+(?:nữa|đi|nhé|nha|nhỉ|ạ|giùm|dùm|hộ|luôn|ngay|nào))*$",
             raw,
             re.IGNORECASE,
         )
         if m_after:
             inner_cmd = re.sub(r"^(?:hẹn\s+giờ|đặt\s+hẹn\s+giờ)\s+", "", m_after.group(1).strip(" ,."), flags=re.IGNORECASE).strip()
+            inner_cmd = _scene_needs_verb(inner_cmd)
             dur_str = m_after.group(2).strip()
             delay_sec = self._parse_duration_seconds(dur_str)
             if inner_cmd and delay_sec and _CONTROL_VERB_RE.search(inner_cmd):
@@ -1465,7 +1500,7 @@ class IntentMapper:
         )
         if m_front and (re.search(r"\b(?:sau|nữa|hẹn\s+giờ)\b", raw, re.IGNORECASE)):
             dur_str = m_front.group(1).strip()
-            inner_cmd = m_front.group(2).strip(" ,.")
+            inner_cmd = _scene_needs_verb(m_front.group(2).strip(" ,."))
             delay_sec = self._parse_duration_seconds(dur_str)
             if inner_cmd and delay_sec and _CONTROL_VERB_RE.search(inner_cmd):
                 return IntentResult(
@@ -1795,7 +1830,33 @@ class IntentMapper:
             logger.info("Rejected negated/prohibited command: '%s'", text)
             return None
         if _EXCLUSION_CLAUSE_RE.search(raw_stripped):
-            logger.info("Rejected exclusion clause command (prevent inverted room target): '%s'", text)
+            # Hỗ trợ thực thi lệnh ngoại lệ an toàn: "tắt tất cả đèn trừ phòng khách"
+            # Tách vế chính (trước "trừ / ngoại trừ") và vế loại trừ (sau "trừ"), xác định chính xác phòng loại trừ.
+            # Nếu không xác định được phòng loại trừ → từ chối (trả None) để TUYỆT ĐỐI không đảo ngược nhắm vào phòng đó!
+            m_excl = _EXCLUSION_CLAUSE_RE.search(raw_stripped)
+            main_part = raw_stripped[:m_excl.start()].strip(" ,.") if m_excl else ""
+            excl_part = raw_stripped[m_excl.end():].strip(" ,.") if m_excl else ""
+            excl_part = re.sub(r"\s+(?:ra|đi|nhé|nha|giùm|dùm|hộ)\s*$", "", excl_part, flags=re.IGNORECASE).strip()
+            excluded_rooms: list[str] = []
+            if excl_part:
+                for sub_r in re.split(r"\s+(?:và|với)\s+|,\s*", excl_part):
+                    r_name, _ = self.extract_room(sub_r.strip(), custom_rooms=custom_rooms)
+                    if r_name and r_name not in excluded_rooms:
+                        excluded_rooms.append(r_name)
+            if main_part and excluded_rooms:
+                base_intent = self.map(main_part, custom_rooms=custom_rooms, custom_scenes=custom_scenes)
+                if base_intent is not None and base_intent.device_type and base_intent.device_type != "scene":
+                    base_intent.room = None
+                    base_intent.parameters = dict(base_intent.parameters or {})
+                    base_intent.parameters["is_all_devices"] = True
+                    base_intent.excluded_rooms = excluded_rooms
+                    base_intent.raw_text = text
+                    logger.info(
+                        "Exclusion intent mapped: '%s' → %s %s excluded_rooms=%s",
+                        text, base_intent.action, base_intent.device_type, excluded_rooms,
+                    )
+                    return base_intent
+            logger.info("Rejected exclusion clause command (cannot resolve excluded room safely): '%s'", text)
             return None
         if _UNSUPPORTED_SUBACTION_RE.search(raw_stripped):
             logger.info("Rejected unsupported device sub-action (prevent false TURN_ON): '%s'", text)

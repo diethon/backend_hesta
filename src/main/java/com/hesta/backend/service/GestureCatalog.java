@@ -86,7 +86,7 @@ public final class GestureCatalog {
             g("FINGER_GUN", "Hình chữ L / súng", "Ngón cái và ngón trỏ duỗi tạo góc vuông.", S1, "HAGRID"),
             g("PINCH", "Chụm ngón", "Đầu ngón cái và ngón trỏ chạm nhau, các ngón khác khép.", S1, "SYNA"),
             reserved("OK_SIGN", "Dấu OK", "Ngón cái và ngón trỏ tạo vòng tròn.", S1,
-                    "Dùng để xác nhận / thoát chế độ chỉnh độ sáng, màu, hẹn giờ.", "HAGRID"),
+                    "Dùng để xác nhận / thoát chế độ chỉnh độ sáng, màu, hẹn giờ, âm lượng TV và là nút OK của TV.", "HAGRID"),
             g("HAND_HEART", "Tạo hình trái tim", "Hai tay chạm đầu ngón cái và ngón trỏ tạo hình trái tim.", S2, "HAGRID"),
             g("SWIPE_LEFT", "Vuốt sang trái", "Vuốt nhanh tay phải từ phải sang trái.", D1, "JESTER"),
             g("SWIPE_RIGHT", "Vuốt sang phải", "Vuốt nhanh tay phải từ trái sang phải.", D1, "JESTER"),
@@ -115,15 +115,16 @@ public final class GestureCatalog {
     );
 
     /**
-     * Device types the gesture system controls, in left-hand finger order (the gate was replaced by a curtain).
-     * The water pump has no finger: it is selected with a user shortcut.
+     * Device types the gesture system controls, in left-hand finger order (1 Đèn, 2 Điều hòa, 3 Quạt,
+     * 4 Rèm, 5 TV). The rolling door and the water pump have no finger: they are selected with a user shortcut.
      */
     public static final List<Context> DEVICE_TYPES = List.of(
             new Context("LIGHT", "Đèn"),
             new Context("AC", "Điều hòa"),
             new Context("FAN", "Quạt"),
-            new Context("ROLLING_DOOR", "Cửa cuốn"),
             new Context("CURTAIN", "Rèm"),
+            new Context("TV", "TV"),
+            new Context("ROLLING_DOOR", "Cửa cuốn"),
             new Context("WATER_PUMP", "Máy bơm nước")
     );
 
@@ -137,7 +138,7 @@ public final class GestureCatalog {
             .map(Context::code).collect(Collectors.toUnmodifiableSet());
 
     private static final Set<String> ALL = CONTEXT_CODES;
-    private static final Set<String> POWER_DEVICES = Set.of("LIGHT", "AC", "FAN", "WATER_PUMP");
+    private static final Set<String> POWER_DEVICES = Set.of("LIGHT", "AC", "FAN", "TV", "WATER_PUMP");
     private static final Set<String> OPENABLE_DEVICES = Set.of("ROLLING_DOOR", "CURTAIN");
 
     public static final List<Action> ACTIONS = List.of(
@@ -163,10 +164,11 @@ public final class GestureCatalog {
             new Action("FAN_SPEED_NEXT", "Tốc độ quạt AC tiếp theo", Set.of("AC"), TARGET_NONE),
             new Action("FAN_SPEED_PREV", "Tốc độ quạt AC trước đó", Set.of("AC"), TARGET_NONE),
             new Action("TIMER_SETUP", "Vào chế độ hẹn giờ tắt", Set.of("AC"), TARGET_NONE),
-            new Action("CANCEL_TIMER", "Hủy hẹn giờ", Set.of("AC"), TARGET_NONE),
             new Action("OPEN", "Mở", OPENABLE_DEVICES, TARGET_NONE),
             new Action("CLOSE", "Đóng", OPENABLE_DEVICES, TARGET_NONE),
-            new Action("STOP", "Dừng", OPENABLE_DEVICES, TARGET_NONE)
+            new Action("STOP", "Dừng", OPENABLE_DEVICES, TARGET_NONE),
+            new Action("TV_NAV_MODE", "Vào chế độ phím điều hướng TV (lên/xuống/trái/phải/OK)", Set.of("TV"), TARGET_NONE),
+            new Action("TV_VOLUME_MODE", "Vào chế độ chỉnh âm lượng TV", Set.of("TV"), TARGET_NONE)
     );
 
     /** Actions users can bind to their own gestures (shortcuts). */
@@ -184,6 +186,7 @@ public final class GestureCatalog {
             Map.entry("AC", "AC"), Map.entry("AIR_CONDITIONER", "AC"),
             Map.entry("FAN", "FAN"),
             Map.entry("ROLLING_DOOR", "ROLLING_DOOR"),
+            Map.entry("TV", "TV"), Map.entry("SMART_TV", "TV"),
             // The GATE motor was repurposed as the curtain
             Map.entry("CURTAIN", "CURTAIN"), Map.entry("BLIND", "CURTAIN"), Map.entry("GATE", "CURTAIN"),
             Map.entry("WATER_PUMP", "WATER_PUMP"), Map.entry("PUMP", "WATER_PUMP")
@@ -191,8 +194,15 @@ public final class GestureCatalog {
 
     public static final Map<String, Map<String, Binding>> DEFAULT_BINDINGS = buildDefaults();
 
-    /** Gestures used inside the continuous modes (brightness up/down) besides the default tables. */
-    public static final List<String> MODE_GESTURE_KEYS = List.of(key(RIGHT, "MOVE_UP"), key(RIGHT, "MOVE_DOWN"));
+    /** Both hands showing SHAKA turn gesture control on (and off again): the system's start gesture. */
+    public static final String ACTIVATION_GESTURE = "SHAKA";
+
+    /**
+     * Gestures used inside the continuous modes (brightness / TV arrows up/down) besides the default tables,
+     * plus the left half of the start gesture (the right half is already a default: AC swing).
+     */
+    public static final List<String> MODE_GESTURE_KEYS = List.of(
+            key(RIGHT, "MOVE_UP"), key(RIGHT, "MOVE_DOWN"), key(LEFT, ACTIVATION_GESTURE));
 
     /** "HAND:GESTURE" keys taken by the default gestures: users cannot use them in shortcuts. */
     public static final Set<String> DEFAULT_GESTURE_KEYS = buildDefaultKeys();
@@ -259,15 +269,19 @@ public final class GestureCatalog {
                 "CIRCLE_CW", "MODE_NEXT", "CIRCLE_CCW", "MODE_PREV",
                 "SHAKA", "SWING_TOGGLE",
                 "SWIPE_RIGHT", "FAN_SPEED_NEXT", "SWIPE_LEFT", "FAN_SPEED_PREV",
-                "THREE_FINGERS", "TIMER_SETUP", "THUMBS_DOWN", "CANCEL_TIMER"));
+                "THREE_FINGERS", "TIMER_SETUP"));
 
-        // Left hand finger count selects the device: 1 Đèn, 2 Điều hòa, 3 Quạt, 4 Cửa cuốn, 5 Rèm
+        // TV: POINTING only enters the arrow-key mode, TWO_FINGERS the volume mode (perception service)
+        Map<String, String> tv = new LinkedHashMap<>(power);
+        tv.putAll(ordered("POINTING", "TV_NAV_MODE", "TWO_FINGERS", "TV_VOLUME_MODE"));
+
+        // Left hand finger count selects the device: 1 Đèn, 2 Điều hòa, 3 Quạt, 4 Rèm, 5 TV
         Map<String, Binding> global = new LinkedHashMap<>();
         global.put(key(LEFT, "POINTING"), new Binding("SELECT_TYPE", "LIGHT"));
         global.put(key(LEFT, "TWO_FINGERS"), new Binding("SELECT_TYPE", "AC"));
         global.put(key(LEFT, "THREE_FINGERS"), new Binding("SELECT_TYPE", "FAN"));
-        global.put(key(LEFT, "FOUR_FINGERS"), new Binding("SELECT_TYPE", "ROLLING_DOOR"));
-        global.put(key(LEFT, "OPEN_PALM"), new Binding("SELECT_TYPE", "CURTAIN"));
+        global.put(key(LEFT, "FOUR_FINGERS"), new Binding("SELECT_TYPE", "CURTAIN"));
+        global.put(key(LEFT, "OPEN_PALM"), new Binding("SELECT_TYPE", "TV"));
 
         Map<String, Map<String, Binding>> defaults = new LinkedHashMap<>();
         defaults.put(GLOBAL, global);
@@ -275,6 +289,7 @@ public final class GestureCatalog {
         defaults.put("AC", right(ac));
         defaults.put("FAN", right(power));
         defaults.put("ROLLING_DOOR", right(curtain));
+        defaults.put("TV", right(tv));
         defaults.put("CURTAIN", right(curtain));
         defaults.put("WATER_PUMP", right(power));
         defaults.replaceAll((ctx, table) -> Collections.unmodifiableMap(table));

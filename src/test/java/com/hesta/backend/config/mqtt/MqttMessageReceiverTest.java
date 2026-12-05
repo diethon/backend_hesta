@@ -119,6 +119,21 @@ class MqttMessageReceiverTest {
     }
 
     @Test
+    void pcAgentEventFromDeviceWithoutNodeIsRoutedToComputerAgentService() {
+        com.hesta.backend.service.ComputerAgentEventService pcEvents =
+                mock(com.hesta.backend.service.ComputerAgentEventService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(receiver, "computerAgentEventService", pcEvents);
+        UUID deviceId = UUID.randomUUID();
+
+        receiver.handleMessage(MessageBuilder.withPayload("{\"source\":\"PC_AGENT\",\"type\":\"PC_ON\",\"user\":\"Bin\"}")
+                .setHeader(MqttHeaders.RECEIVED_TOPIC, "hesta/nodes/unknown/devices/" + deviceId + "/event")
+                .build());
+
+        verify(pcEvents).handleAgentEvent(eq(deviceId), argThat(event ->
+                "PC_ON".equals(event.get("type")) && "Bin".equals(event.get("user"))));
+    }
+
+    @Test
     void motionZeroReadingIgnoresStaleSavedMotionState() {
         SecurityEventService securityEvents = mock(SecurityEventService.class);
         org.springframework.test.util.ReflectionTestUtils.setField(receiver, "securityEventService", securityEvents);
@@ -229,6 +244,24 @@ class MqttMessageReceiverTest {
                 "smoke".equals(p.getMetricType()) && new java.math.BigDecimal("120.0").equals(p.getValue())));
         verify(telemetryService).processTelemetry(contains("/telemetry"), argThat(p ->
                 "temperature".equals(p.getMetricType()) && new java.math.BigDecimal("29.5").equals(p.getValue())));
+    }
+
+    @Test
+    void stateMessageWithFlameAndSmokeFlagsIsStoredAsDetectorReadings() {
+        UUID nodeId = UUID.randomUUID();
+        UUID deviceId = UUID.randomUUID();
+        String payload = "{\"state\":{\"flame\":true,\"smoke\":\"DETECTED\",\"temperature\":24}}";
+
+        receiver.handleMessage(MessageBuilder.withPayload(payload)
+                .setHeader(MqttHeaders.RECEIVED_TOPIC, "hesta/nodes/" + nodeId + "/devices/" + deviceId + "/state")
+                .build());
+
+        verify(telemetryService).processTelemetry(contains("/state"), argThat(p ->
+                "flame".equals(p.getMetricType()) && java.math.BigDecimal.ONE.equals(p.getValue())));
+        verify(telemetryService).processTelemetry(contains("/state"), argThat(p ->
+                "smoke_detected".equals(p.getMetricType()) && java.math.BigDecimal.ONE.equals(p.getValue())));
+        // /state may come from an AC setpoint: temperature is not treated as a measurement there.
+        verify(telemetryService, never()).processTelemetry(any(), argThat(p -> "temperature".equals(p.getMetricType())));
     }
 
     @Test

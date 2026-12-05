@@ -36,6 +36,8 @@ public enum ErrorCode {
     SCENE_SCHEDULE_INVALID(1119, "Scene schedule is invalid", HttpStatus.BAD_REQUEST),
     SCENE_SCHEDULE_NOT_FOUND(1131, "Scene schedule not found", HttpStatus.NOT_FOUND),
     SCENE_IN_USE(1132, "Scene is used by an automation rule", HttpStatus.CONFLICT),
+    SCENE_ACTION_DUPLICATE(1133, "Kịch bản đã có hành động này cho cùng thiết bị", HttpStatus.CONFLICT),
+    SCHEDULE_TIME_DUPLICATE(1134, "Trùng giờ với một lịch chạy khác vào cùng ngày", HttpStatus.CONFLICT),
 
     // Automation and behavior prototypes
     AUTOMATION_RULE_NOT_FOUND(1200, "Automation rule not found", HttpStatus.NOT_FOUND),
@@ -48,6 +50,9 @@ public enum ErrorCode {
     AUTOMATION_DEVICE_HOME_MISMATCH(1207, "Automation device must belong to the rule home", HttpStatus.BAD_REQUEST),
     AUTOMATION_EVENT_INVALID(1208, "Automation event is invalid", HttpStatus.BAD_REQUEST),
     AUTOMATION_SCHEDULE_REQUIRED(1209, "Quy tắc hẹn giờ cần ít nhất một giờ chạy đang bật", HttpStatus.BAD_REQUEST),
+    AUTOMATION_CONDITION_DUPLICATE(1210, "Quy tắc có hai điều kiện giống hệt nhau", HttpStatus.BAD_REQUEST),
+    AUTOMATION_ACTION_CONFLICT(1211, "Quy tắc có hành động trùng hoặc mâu thuẫn trên cùng thiết bị mà không có bước chờ ở giữa", HttpStatus.BAD_REQUEST),
+    AUTOMATION_ACTION_SELF_TRIGGER(1212, "Hành động bật/tắt chính thiết bị đang làm điều kiện của quy tắc", HttpStatus.BAD_REQUEST),
     BEHAVIOR_DATASET_INVALID(1300, "Behavior dataset request is invalid", HttpStatus.BAD_REQUEST),
     BEHAVIOR_DEVICE_REQUIRED(1301, "At least one device is required to generate behavior data", HttpStatus.BAD_REQUEST),
     RECOMMENDATION_NOT_FOUND(1302, "Recommendation not found", HttpStatus.NOT_FOUND),
@@ -168,6 +173,8 @@ public enum ErrorCode {
     CONTRACT_ALREADY_CLAIMED(1754, "Hợp đồng này đã được gắn vào một tài khoản khác", HttpStatus.CONFLICT),
     CONTRACT_LOCKED_AFTER_SIGN(1755, "Hợp đồng đã được ký kết và khóa nội dung, không thể chỉnh sửa", HttpStatus.CONFLICT),
     CONTRACT_HANDOVER_FAILED(1756, "Không thể hoàn tất bàn giao hệ thống cho hợp đồng này", HttpStatus.BAD_REQUEST),
+    CONTRACT_OWNER_ACCOUNT_MISSING(1757, "Khách hàng chưa có tài khoản HESTA. Hãy tạo tài khoản hoặc nhập email Google của khách để làm chủ nhà", HttpStatus.BAD_REQUEST),
+    CONTRACT_OWNER_PASSWORD_INVALID(1758, "Mật khẩu tạm cho tài khoản khách phải có ít nhất 8 ký tự", HttpStatus.BAD_REQUEST),
     MAINTENANCE_ATTACHMENT_LIMIT_EXCEEDED(1739, "Mỗi ticket chỉ được đính kèm tối đa 5 ảnh", HttpStatus.BAD_REQUEST),
     MAINTENANCE_ATTACHMENT_NOT_FOUND(1740, "Ảnh đính kèm không tồn tại hoặc không thuộc quyền sở hữu của bạn", HttpStatus.BAD_REQUEST),
     MAINTENANCE_ATTACHMENT_UPLOAD_FAILED(1741, "Không thể tải ảnh đính kèm lên hệ thống, vui lòng thử lại sau", HttpStatus.BAD_GATEWAY),

@@ -1,7 +1,9 @@
 package com.hesta.backend.service;
 
+import com.hesta.backend.dto.request.GestureSettingsUpdateRequest;
 import com.hesta.backend.dto.request.GestureShortcutItemRequest;
 import com.hesta.backend.dto.request.GestureShortcutsUpdateRequest;
+import com.hesta.backend.dto.response.GestureSettingsResponse;
 import com.hesta.backend.dto.response.GestureShortcutItemResponse;
 import com.hesta.backend.dto.response.GestureTargetsResponse;
 import com.hesta.backend.dto.response.HomeGestureShortcutsResponse;
@@ -65,6 +67,7 @@ class GestureShortcutServiceTest {
     private final UUID fan2 = UUID.randomUUID();
     private final UUID curtain = UUID.randomUUID();
     private final UUID door = UUID.randomUUID();
+    private final UUID tv = UUID.randomUUID();
     private final UUID pump = UUID.randomUUID();
     private final UUID sensor = UUID.randomUUID();
     private final UUID sceneId = UUID.randomUUID();
@@ -82,6 +85,7 @@ class GestureShortcutServiceTest {
                 device(curtain, "Rèm phòng khách", "GATE", t0, room),
                 device(pump, "Máy bơm", "WATER_PUMP", t0, room),
                 device(door, "Cửa cuốn gara", "ROLLING_DOOR", t0, room),
+                device(tv, "TV phòng khách", "TV", t0, room),
                 device(fan1, "Quạt phòng khách", "FAN", t0.plusDays(1), room),
                 device(lightA, "Đèn trần", "LED", t0, room)));
         when(scenes.findAllByHomeIdOrderByNameAsc(homeId))
@@ -104,8 +108,8 @@ class GestureShortcutServiceTest {
 
         var catalog = service.getCatalog();
         assertThat(catalog.deviceTypes()).extracting(t -> t.code() + "=" + t.selectGesture()).containsExactly(
-                "LIGHT=POINTING", "AC=TWO_FINGERS", "FAN=THREE_FINGERS", "ROLLING_DOOR=FOUR_FINGERS", "CURTAIN=OPEN_PALM",
-                "WATER_PUMP=null");
+                "LIGHT=POINTING", "AC=TWO_FINGERS", "FAN=THREE_FINGERS", "CURTAIN=FOUR_FINGERS", "TV=OPEN_PALM",
+                "ROLLING_DOOR=null", "WATER_PUMP=null");
         assertThat(catalog.defaults()).anySatisfy(d -> {
             assertThat(d.context()).isEqualTo("LIGHT");
             assertThat(d.gesture()).isEqualTo("FINGER_GUN");
@@ -115,8 +119,8 @@ class GestureShortcutServiceTest {
                 "LEFT:POINTING", "LEFT:TWO_FINGERS", "LEFT:THREE_FINGERS", "LEFT:FOUR_FINGERS", "LEFT:OPEN_PALM",
                 "RIGHT:OPEN_PALM", "RIGHT:FOUR_FINGERS", "RIGHT:FIST", "RIGHT:THUMBS_UP", "RIGHT:PINCH",
                 "RIGHT:TWO_FINGERS", "RIGHT:POINTING", "RIGHT:FINGER_GUN", "RIGHT:SWIPE_RIGHT", "RIGHT:SWIPE_LEFT",
-                "RIGHT:CIRCLE_CW", "RIGHT:CIRCLE_CCW", "RIGHT:SHAKA", "RIGHT:THREE_FINGERS", "RIGHT:THUMBS_DOWN",
-                "RIGHT:MOVE_UP", "RIGHT:MOVE_DOWN");
+                "RIGHT:CIRCLE_CW", "RIGHT:CIRCLE_CCW", "RIGHT:SHAKA", "RIGHT:THREE_FINGERS",
+                "RIGHT:MOVE_UP", "RIGHT:MOVE_DOWN", "LEFT:SHAKA");
         assertThat(catalog.shortcutActions()).extracting(a -> a.code() + "=" + a.targetKind())
                 .containsExactly("SELECT_DEVICE=DEVICE", "RUN_SCENE=SCENE", "GROUP_ON=GROUP", "GROUP_OFF=GROUP");
         assertThat(catalog.gestures()).filteredOn(g -> g.code().equals("HAND_HEART"))
@@ -132,10 +136,10 @@ class GestureShortcutServiceTest {
         GestureTargetsResponse targets = service.getTargets(userId, homeId);
 
         assertThat(targets.devices()).extracting(GestureTargetsResponse.DeviceTarget::id)
-                .containsExactly(lightA, lightB, fan1, fan2, door, curtain, pump);
+                .containsExactly(lightA, lightB, fan1, fan2, curtain, tv, door, pump);
         assertThat(targets.devices()).filteredOn(GestureTargetsResponse.DeviceTarget::defaultDevice)
                 .extracting(GestureTargetsResponse.DeviceTarget::id)
-                .containsExactlyInAnyOrder(lightA, lightB, fan1, door, curtain);
+                .containsExactlyInAnyOrder(lightA, lightB, fan1, curtain, tv);
         assertThat(targets.devices()).filteredOn(d -> d.id().equals(door)).singleElement()
                 .satisfies(d -> assertThat(d.gestureType()).isEqualTo("ROLLING_DOOR"));
         assertThat(targets.devices()).filteredOn(d -> d.id().equals(curtain)).singleElement()
@@ -166,7 +170,7 @@ class GestureShortcutServiceTest {
 
         HomeGestureShortcutsResponse response = service.updateShortcuts(userId, homeId, request(
                 item("rock", null, "SELECT_DEVICE", fan2),
-                item("SHAKA", "LEFT", "SELECT_DEVICE", pump),
+                item("ILOVEYOU", "LEFT", "SELECT_DEVICE", pump),
                 item("FIST", "LEFT", "RUN_SCENE", sceneId),
                 item("HAND_HEART", "BOTH", "GROUP_ON", groupId),
                 item("THUMBS_UP+PINKY_UP", "COMBO", "GROUP_OFF", groupId),
@@ -179,7 +183,7 @@ class GestureShortcutServiceTest {
         assertThat(saved.getValue().getUpdatedBy()).isEqualTo(userId);
         assertThat(saved.getValue().getBindings().getEntries()).containsExactlyInAnyOrderEntriesOf(Map.of(
                 "RIGHT:ROCK", new GestureBindingDocument.Value("SELECT_DEVICE", fan2.toString()),
-                "LEFT:SHAKA", new GestureBindingDocument.Value("SELECT_DEVICE", pump.toString()),
+                "LEFT:ILOVEYOU", new GestureBindingDocument.Value("SELECT_DEVICE", pump.toString()),
                 "LEFT:FIST", new GestureBindingDocument.Value("RUN_SCENE", sceneId.toString()),
                 "BOTH:HAND_HEART", new GestureBindingDocument.Value("GROUP_ON", groupId.toString()),
                 "COMBO:THUMBS_UP+PINKY_UP", new GestureBindingDocument.Value("GROUP_OFF", groupId.toString())));
@@ -194,6 +198,7 @@ class GestureShortcutServiceTest {
     @CsvSource(delimiter = '|', value = {
             "POINTING|LEFT|điều khiển mặc định",
             "OPEN_PALM|LEFT|điều khiển mặc định",
+            "SHAKA|LEFT|điều khiển mặc định",
             "FIST|RIGHT|điều khiển mặc định",
             "SWIPE_LEFT|RIGHT|điều khiển mặc định",
             "MOVE_UP|RIGHT|điều khiển mặc định",
@@ -225,7 +230,7 @@ class GestureShortcutServiceTest {
         // Lights and the first fan are reachable with the default gestures
         assertInvalid("Đèn ngủ đã có cử chỉ mặc định", item("ROCK", "RIGHT", "SELECT_DEVICE", lightB));
         assertInvalid("Quạt phòng khách đã có cử chỉ mặc định", item("ROCK", "RIGHT", "SELECT_DEVICE", fan1));
-        assertInvalid("Cửa cuốn gara đã có cử chỉ mặc định", item("ROCK", "RIGHT", "SELECT_DEVICE", door));
+        assertInvalid("Rèm phòng khách đã có cử chỉ mặc định", item("ROCK", "RIGHT", "SELECT_DEVICE", curtain));
     }
 
     @Test
@@ -234,6 +239,134 @@ class GestureShortcutServiceTest {
         assertInvalid("Xem phim đã có cử chỉ", item("ROCK", "RIGHT", "RUN_SCENE", sceneId), item("FIST", "LEFT", "RUN_SCENE", sceneId));
         assertInvalid("không dùng trong cử chỉ kết hợp",
                 item("FIST+ROCK", "COMBO", "RUN_SCENE", sceneId), item("FIST", "LEFT", "GROUP_ON", groupId));
+    }
+
+    @Test
+    void settings_withoutRow_returnDefaults() {
+        when(authorization.loadAccessContext(homeId, userId)).thenReturn(context(HomeRole.MEMBER));
+        GestureSettingsResponse settings = service.getSettings(userId, homeId);
+        assertThat(settings.idleTimeoutSeconds()).isEqualTo(GestureShortcutServiceImpl.DEFAULT_IDLE_TIMEOUT_SECONDS);
+        assertThat(settings.disabledDeviceIds()).isEmpty();
+        assertThat(settings.speakerAnnouncements()).isTrue();
+        assertThat(settings.requireActivation()).isTrue();
+        assertThat(settings.canEdit()).isFalse();
+    }
+
+    @Test
+    void updateSettings_speakerOnly_keepsTimeoutAndDisabledDevices() {
+        when(repository.findByHomeIdAndContext(homeId, "SETTINGS")).thenReturn(Optional.of(settingsRow(Map.of(
+                "IDLE_TIMEOUT_SECONDS", new GestureBindingDocument.Value("SET", "30"),
+                "DISABLED_DEVICE:" + lightA, new GestureBindingDocument.Value("DISABLED", lightA.toString())))));
+
+        GestureSettingsResponse saved = service.updateSettings(userId, homeId,
+                new GestureSettingsUpdateRequest(null, null, false, null));
+
+        assertThat(saved.speakerAnnouncements()).isFalse();
+        assertThat(saved.idleTimeoutSeconds()).isEqualTo(30);
+        assertThat(saved.disabledDeviceIds()).containsExactly(lightA);
+        ArgumentCaptor<HomeGestureBinding> row = ArgumentCaptor.forClass(HomeGestureBinding.class);
+        verify(repository).saveAndFlush(row.capture());
+        assertThat(row.getValue().getBindings().getEntries().get("SPEAKER_ANNOUNCEMENTS").target()).isEqualTo("false");
+
+        // a later timeout-only change keeps the speaker off
+        when(repository.findByHomeIdAndContext(homeId, "SETTINGS")).thenReturn(Optional.of(row.getValue()));
+        assertThat(service.updateSettings(userId, homeId, new GestureSettingsUpdateRequest(15, null, null, null))
+                .speakerAnnouncements()).isFalse();
+    }
+
+    @Test
+    void updateSettings_requireActivationOff_isSaved_andKeptByLaterChanges() {
+        when(repository.findByHomeIdAndContext(homeId, "SETTINGS")).thenReturn(Optional.of(settingsRow(Map.of(
+                "IDLE_TIMEOUT_SECONDS", new GestureBindingDocument.Value("SET", "30")))));
+
+        GestureSettingsResponse saved = service.updateSettings(userId, homeId,
+                new GestureSettingsUpdateRequest(null, null, null, false));
+
+        assertThat(saved.requireActivation()).isFalse();
+        assertThat(saved.idleTimeoutSeconds()).isEqualTo(30);
+        assertThat(saved.speakerAnnouncements()).isTrue();
+        ArgumentCaptor<HomeGestureBinding> row = ArgumentCaptor.forClass(HomeGestureBinding.class);
+        verify(repository).saveAndFlush(row.capture());
+        assertThat(row.getValue().getBindings().getEntries().get("REQUIRE_ACTIVATION").target()).isEqualTo("false");
+
+        // a later speaker-only change keeps the start gesture off
+        when(repository.findByHomeIdAndContext(homeId, "SETTINGS")).thenReturn(Optional.of(row.getValue()));
+        assertThat(service.updateSettings(userId, homeId, new GestureSettingsUpdateRequest(null, null, false, null))
+                .requireActivation()).isFalse();
+    }
+
+    @Test
+    void settings_disabledDevices_areNotDefault_andNextDeviceBecomesDefault() {
+        when(authorization.loadAccessContext(homeId, userId)).thenReturn(context(HomeRole.OWNER));
+        HomeGestureBinding settingsRow = settingsRow(Map.of(
+                "IDLE_TIMEOUT_SECONDS", new GestureBindingDocument.Value("SET", "30"),
+                "DISABLED_DEVICE:" + lightA, new GestureBindingDocument.Value("DISABLED", lightA.toString()),
+                "DISABLED_DEVICE:" + fan1, new GestureBindingDocument.Value("DISABLED", fan1.toString())));
+        when(repository.findByHomeIdAndContext(homeId, "SETTINGS")).thenReturn(Optional.of(settingsRow));
+
+        GestureTargetsResponse targets = service.getTargets(userId, homeId);
+        assertThat(targets.devices()).filteredOn(d -> !d.gestureEnabled())
+                .extracting(GestureTargetsResponse.DeviceTarget::id).containsExactlyInAnyOrder(lightA, fan1);
+        assertThat(targets.devices()).filteredOn(GestureTargetsResponse.DeviceTarget::defaultDevice)
+                .extracting(GestureTargetsResponse.DeviceTarget::id)
+                .containsExactlyInAnyOrder(lightB, fan2, curtain, tv);
+        assertThat(service.getSettings(userId, homeId).idleTimeoutSeconds()).isEqualTo(30);
+
+        // a disabled device cannot get a shortcut
+        assertInvalid("đang tắt điều khiển bằng cử chỉ", item("ROCK", "RIGHT", "SELECT_DEVICE", lightA));
+    }
+
+    @Test
+    void updateSettings_savesRow_andDropsShortcutsOfUnreachableDevices() {
+        HomeGestureBinding shortcutsRow = HomeGestureBinding.builder().homeId(homeId).context("SHORTCUTS")
+                .bindings(new GestureBindingDocument(new java.util.LinkedHashMap<>(Map.of(
+                        "RIGHT:ROCK", new GestureBindingDocument.Value("SELECT_DEVICE", fan2.toString()),
+                        "BOTH:HAND_HEART", new GestureBindingDocument.Value("RUN_SCENE", sceneId.toString())))))
+                .build();
+        when(repository.findByHomeIdAndContext(homeId, "SHORTCUTS")).thenReturn(Optional.of(shortcutsRow));
+
+        GestureSettingsResponse saved = service.updateSettings(userId, homeId,
+                new GestureSettingsUpdateRequest(15, List.of(fan1, lightA), null, null));
+
+        verify(authorization).requireOwner(userId, homeId);
+        assertThat(saved.idleTimeoutSeconds()).isEqualTo(15);
+        assertThat(saved.disabledDeviceIds()).containsExactlyInAnyOrder(fan1, lightA);
+        ArgumentCaptor<HomeGestureBinding> rows = ArgumentCaptor.forClass(HomeGestureBinding.class);
+        verify(repository, org.mockito.Mockito.times(2)).saveAndFlush(rows.capture());
+        assertThat(rows.getAllValues().get(0).getContext()).isEqualTo("SETTINGS");
+        // fan2 is now the default fan (fan1 disabled): its shortcut is removed, the scene shortcut stays
+        assertThat(rows.getAllValues().get(1).getBindings().getEntries()).containsOnlyKeys("BOTH:HAND_HEART");
+    }
+
+    @Test
+    void updateSettings_keepsAtLeastOneDeviceOfEachType_andRejectsUnknownDevices() {
+        assertThatThrownBy(() -> service.updateSettings(userId, homeId,
+                new GestureSettingsUpdateRequest(null, List.of(lightA, lightB), null, null)))
+                .isInstanceOf(AppException.class).hasMessageContaining("Phải giữ ít nhất một đèn");
+        assertThatThrownBy(() -> service.updateSettings(userId, homeId,
+                new GestureSettingsUpdateRequest(null, List.of(tv), null, null)))
+                .isInstanceOf(AppException.class).hasMessageContaining("Phải giữ ít nhất một");
+        assertThatThrownBy(() -> service.updateSettings(userId, homeId,
+                new GestureSettingsUpdateRequest(null, List.of(sensor), null, null)))
+                .isInstanceOf(AppException.class).hasMessageContaining("không tồn tại");
+        verify(repository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void updateSettings_onlyTimeout_keepsDisabledDevices() {
+        when(repository.findByHomeIdAndContext(homeId, "SETTINGS")).thenReturn(Optional.of(settingsRow(Map.of(
+                "DISABLED_DEVICE:" + lightA, new GestureBindingDocument.Value("DISABLED", lightA.toString())))));
+
+        GestureSettingsResponse saved = service.updateSettings(userId, homeId, new GestureSettingsUpdateRequest(0, null, null, null));
+
+        assertThat(saved.idleTimeoutSeconds()).isZero();
+        assertThat(saved.disabledDeviceIds()).containsExactly(lightA);
+        verify(repository, org.mockito.Mockito.times(1)).saveAndFlush(any());
+    }
+
+    private HomeGestureBinding settingsRow(Map<String, GestureBindingDocument.Value> entries) {
+        return HomeGestureBinding.builder().homeId(homeId).context("SETTINGS")
+                .bindings(new GestureBindingDocument(new java.util.LinkedHashMap<>(entries))).build();
     }
 
     @Test

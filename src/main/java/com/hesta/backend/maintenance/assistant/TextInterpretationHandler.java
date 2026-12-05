@@ -84,6 +84,8 @@ public class TextInterpretationHandler {
                 yield new TextInterpretationModels.HandledDecision(
                         TextInterpretationModels.DecisionType.ESCALATE_REQUEST, null, null, safeDetails, List.of(), true);
             }
+            case UNLISTED_DEVICE_ISSUE -> new TextInterpretationModels.HandledDecision(
+                    TextInterpretationModels.DecisionType.UNLISTED_DEVICE_ISSUE, null, null, safeDetails, List.of(), true);
             case OUT_OF_SCOPE -> {
                 if (confidence < threshold) {
                     yield TextInterpretationModels.HandledDecision.fallback(safeDetails);
