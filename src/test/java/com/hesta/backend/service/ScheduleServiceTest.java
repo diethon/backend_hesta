@@ -139,6 +139,38 @@ class ScheduleServiceTest {
         verify(ruleSchedules, never()).delete(any());
     }
 
+    @Test
+    void rejectsASceneTimeThatOverlapsAnotherOnASharedDay() {
+        Scene scene = Scene.builder().id(sceneId).build();
+        when(scenes.findByIdAndHomeId(sceneId, homeId)).thenReturn(Optional.of(scene));
+        SceneSchedule weekdays = SceneSchedule.builder().id(UUID.randomUUID()).scene(scene)
+                .scheduledTime(LocalTime.of(7, 0)).repeatDays(new Short[]{1, 2, 3, 4, 5}).active(true).build();
+        when(sceneSchedules.findAllBySceneIdOrderByScheduledTimeAsc(sceneId)).thenReturn(List.of(weekdays));
+
+        assertThatThrownBy(() -> service.saveSceneSchedule(userId, homeId, sceneId, null, request(List.of((short) 3))))
+                .extracting("errorCode").isEqualTo(com.hesta.backend.exception.ErrorCode.SCHEDULE_TIME_DUPLICATE);
+        assertThatThrownBy(() -> service.saveSceneSchedule(userId, homeId, sceneId, null, request(List.of())))
+                .extracting("errorCode").isEqualTo(com.hesta.backend.exception.ErrorCode.SCHEDULE_TIME_DUPLICATE);
+        verify(sceneSchedules, never()).save(any());
+
+        // Weekend at the same time, or editing the existing time itself, is fine.
+        when(sceneSchedules.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(sceneSchedules.findById(weekdays.getId())).thenReturn(Optional.of(weekdays));
+        service.saveSceneSchedule(userId, homeId, sceneId, null, request(List.of((short) 6, (short) 7)));
+        service.saveSceneSchedule(userId, homeId, sceneId, weekdays.getId(), request(List.of((short) 1)));
+        verify(sceneSchedules, times(2)).save(any());
+    }
+
+    @Test
+    void syncRejectsTwoRuleTimesAtTheSameMoment() {
+        var rule = com.hesta.backend.entity.AutomationRule.builder().id(UUID.randomUUID())
+                .triggerType(com.hesta.backend.enums.TriggerType.SCHEDULE).build();
+        when(ruleSchedules.findAllByRuleIdOrderByScheduledTimeAsc(rule.getId())).thenReturn(List.of());
+
+        assertThatThrownBy(() -> service.syncRuleSchedules(rule, List.of(request(List.of((short) 2)), request(List.of()))))
+                .extracting("errorCode").isEqualTo(com.hesta.backend.exception.ErrorCode.SCHEDULE_TIME_DUPLICATE);
+    }
+
     private ScheduleRequest request(List<Short> days) {
         ScheduleRequest request = new ScheduleRequest();
         request.setScheduledTime(LocalTime.of(7, 0));

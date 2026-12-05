@@ -141,6 +141,11 @@ class TestUserActions(unittest.TestCase):
         ])
         self.assertEqual(sorted(user_actions(df)['device_id']), ['L1', 'U1'])
 
+    def test_today_is_left_out_until_it_is_over(self):
+        today = datetime.now(VN).replace(hour=0, minute=1, second=0, microsecond=0)
+        df = pd.DataFrame([event('L1', 'TURN_ON', today - timedelta(days=1)), event('L2', 'TURN_ON', today)])
+        self.assertEqual(list(user_actions(df)['device_id']), ['L1'])
+
 
 if __name__ == '__main__':
     unittest.main()
