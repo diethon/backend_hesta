@@ -32,6 +32,7 @@ public class AnomalyDetectionProperties {
             "GAS_SENSOR",
             "SMOKE_SENSOR",
             "FIRE_SENSOR",
+            "FLAME_SENSOR",
             "TEMP_SENSOR",
             "TEMP_HUMID_SENSOR",
             "ENVIRONMENT_SENSOR"
@@ -86,13 +87,32 @@ public class AnomalyDetectionProperties {
         temp.setClearReadings(3);
         temp.setManualResolveSuppress(Duration.ofMinutes(10));
         metrics.put("temperature", temp);
+
+        // Digital detectors (flame IR module, smoke DO pin) report 1 = detected, 0 = clear.
+        metrics.put("flame", binaryDetector());
+        metrics.put("smoke_detected", binaryDetector());
+    }
+
+    private static MetricThresholdConfig binaryDetector() {
+        MetricThresholdConfig c = new MetricThresholdConfig();
+        c.setEnabled(true);
+        c.setWarn(1.0);
+        c.setCritical(1.0);
+        c.setValidMin(0.0);
+        c.setValidMax(1.0);
+        c.setConfirmReadingsHigh(1);
+        c.setConfirmReadingsCritical(1);
+        c.setClearReadings(1); // repeated identical 0s are deduplicated by telemetry, so one clear must suffice
+        c.setManualResolveSuppress(Duration.ofMinutes(10));
+        return c;
     }
 
     public MetricThresholdConfig getConfig(String metric) {
         if (metric == null) return null;
         String m = metric.trim().toLowerCase();
         if (m.equals("gas") || m.equals("gas_ppm")) return metrics.get("gas_ppm");
-        if (m.equals("smoke")) return metrics.get("smoke");
+        if (m.equals("smoke") || m.equals("smoke_sensor")) return metrics.get("smoke");
+        if (m.equals("flame") || m.equals("fire") || m.equals("flame_sensor") || m.equals("fire_sensor")) return metrics.get("flame");
         if (m.equals("temperature") || m.equals("temp")) return metrics.get("temperature");
         return metrics.get(m);
     }

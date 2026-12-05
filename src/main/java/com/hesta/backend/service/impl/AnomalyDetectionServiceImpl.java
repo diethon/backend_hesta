@@ -307,7 +307,8 @@ public class AnomalyDetectionServiceImpl implements AnomalyDetectionService {
     private AnomalyType mapAnomalyType(String metric) {
         String m = metric.trim().toLowerCase();
         if (m.equals("gas") || m.equals("gas_ppm")) return AnomalyType.GAS_LEAKAGE;
-        if (m.equals("smoke")) return AnomalyType.SMOKE_DETECTED;
+        if (m.equals("smoke") || m.equals("smoke_sensor") || m.equals("smoke_detected")) return AnomalyType.SMOKE_DETECTED;
+        if (m.equals("flame") || m.equals("fire") || m.equals("flame_sensor") || m.equals("fire_sensor")) return AnomalyType.FIRE_DETECTED;
         if (m.equals("temperature") || m.equals("temp")) return AnomalyType.HIGH_TEMPERATURE;
         return null;
     }
@@ -325,6 +326,9 @@ public class AnomalyDetectionServiceImpl implements AnomalyDetectionService {
 
     private String buildReason(AnomalyType type, double val, AnomalyDetectionProperties.MetricThresholdConfig config, boolean isEscalation) {
         String prefix = isEscalation ? "Mức độ nguy hiểm tăng cao: " : "Vượt ngưỡng an toàn: ";
+        if (config.getValidMax() != null && config.getValidMax() <= 1.0) {
+            return type == AnomalyType.FIRE_DETECTED ? "Cảm biến phát hiện có lửa" : "Cảm biến phát hiện có khói";
+        }
         return switch (type) {
             case GAS_LEAKAGE -> String.format("%sNồng độ khí gas đo được %.1f %s (ngưỡng cảnh báo: %.1f %s, nguy hiểm: %.1f %s)",
                     prefix, val, config.getUnit(), config.getWarn(), config.getUnit(), config.getCritical(), config.getUnit());
