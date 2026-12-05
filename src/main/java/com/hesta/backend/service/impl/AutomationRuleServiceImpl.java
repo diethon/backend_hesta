@@ -9,6 +9,7 @@ import com.hesta.backend.entity.*;
 import com.hesta.backend.enums.*;
 import com.hesta.backend.exception.AppException;
 import com.hesta.backend.exception.ErrorCode;
+import com.hesta.backend.service.automation.RuleStepValidator;
 import com.hesta.backend.repository.*;
 import com.hesta.backend.service.AutomationRuleService;
 import com.hesta.backend.service.HomeAuthorizationService;
@@ -176,6 +177,7 @@ public class AutomationRuleServiceImpl implements AutomationRuleService {
         List<RuleAction> actions = actionRequests.stream()
                 .sorted(Comparator.comparingInt(RuleActionRequest::getOrder))
                 .map(request -> buildAction(rule, request, devices, groups, home)).toList();
+        RuleStepValidator.validate(conditions, actions);
 
         rule.getConditions().clear();
         rule.getActions().clear();
