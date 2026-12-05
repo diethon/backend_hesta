@@ -54,6 +54,27 @@ class DeviceCapabilitiesDeserializerTest {
     }
 
     @Test
+    void supportsAction_FirmwareCommandsMissingFromStoredCapabilities() throws Exception {
+        Device door = objectMapper.readValue("""
+                {"deviceType": "DOOR", "capabilities": {"GATE": ["OPEN", "CLOSE", "STOP"]}}
+                """, Device.class);
+        assertTrue(door.supportsAction("SET_ANGLE"));
+
+        Device tv = objectMapper.readValue("""
+                {"deviceType": "TV", "capabilities": {"POWER": ["TURN_ON", "TURN_OFF"]}}
+                """, Device.class);
+        assertTrue(tv.supportsAction("VOL_UP"));
+        assertFalse(tv.supportsAction("SET_ANGLE"));
+
+        Device light = objectMapper.readValue("""
+                {"deviceType": "LIGHT", "capabilities": {"POWER": ["TURN_ON"]}}
+                """, Device.class);
+        assertFalse(light.supportsAction("ENABLE_AUTO_LIGHT"));
+        light.setCurrentState(new java.util.HashMap<>(java.util.Map.of("autoLight", true)));
+        assertTrue(light.supportsAction("ENABLE_AUTO_LIGHT"));
+    }
+
+    @Test
     void deserialize_DeviceWithEmptyArray_SuccessfullyDeserializes() throws Exception {
         String deviceJson = """
                 {

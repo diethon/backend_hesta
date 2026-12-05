@@ -63,6 +63,10 @@ public final class DeviceActionValues {
                 JsonNode temperature = field(value, "temperature", "temp");
                 yield temperature != null && temperature.isNumber();
             }
+            case "SET_ANGLE", "SET_POSITION" -> {
+                JsonNode angle = field(value, "angle", "position");
+                yield angle != null && angle.isNumber() && angle.intValue() >= 0 && angle.intValue() <= 90;
+            }
             case "TEMPERATURE_PLUS", "TEMPERATURE_MINUS", "TEMP_UP", "TEMP_DOWN" -> empty || value.isNumber() || value.isObject();
             case "SET_MODE" -> {
                 JsonNode mode = field(value, "mode");
@@ -93,6 +97,7 @@ public final class DeviceActionValues {
         return switch (normalize(action)) {
             case "SET_BRIGHTNESS" -> sameValue(number(value, 50, "brightness", "level"), "brightness", "level");
             case "SET_SPEED" -> sameValue(number(value, 50, "speed", "fan"), "speed", "fan");
+            case "SET_ANGLE", "SET_POSITION" -> sameValue(number(value, 90, "angle", "position"), "angle");
             case "SET_TEMPERATURE" -> sameValue(number(value, 26, "temperature", "temp"), "temperature", "temp");
             case "TEMPERATURE_PLUS", "TEMP_UP", "TEMPERATURE_MINUS", "TEMP_DOWN" -> {
                 if (value.isObject() && value.has("amount")) yield Map.of("amount", value.get("amount").asInt(1));
