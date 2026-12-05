@@ -34,7 +34,7 @@ import numpy as np
 from app.audio_gate import AudioGate, AudioGateConfig, compute_rms
 from app.mic_input import MicConfig, MicStream
 from app.stt import SpeechToText, STTConfig
-from app.wake_template import TemplateWakeConfig, TemplateWakeDetector, voiced_ms
+from app.wake_template import TemplateWakeConfig, TemplateWakeDetector, peak_rms, voiced_ms
 from app.wake_word import WakeWordConfig, WakeWordMatcher, WakeWordSpotter
 
 logger = logging.getLogger("voice-edge")
@@ -61,10 +61,10 @@ class EdgeConfig:
     player_cmd: list[str] = field(default_factory=lambda: [
         "ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", "-i", "pipe:0",
     ])
-    playback_tail_ms: int = 240                 # loa Bluetooth trễ → tắt mic thêm sau khi phát (không cộng dồn post_playback_mute_ms)
+    playback_tail_ms: int = 400                 # loa Bluetooth trễ → tắt mic thêm sau khi phát
     # Câu lệnh có khoảng nghỉ giữa các từ dài hơn "Hesta" → ngắt câu sau 800ms im lặng
     command_max_silence_ms: int = 800
-    command_preroll_ms: int = 640               # giữ 640ms trước khi vượt ngưỡng RMS để không nuốt "bật"/"tắt" đầu câu
+    command_preroll_ms: int = 400
     # Tài nguyên
     nice: int = 10
     wake_cpu_cores: list[int] = field(default_factory=list)      # VD [2, 3] (A55)
@@ -117,6 +117,21 @@ _HALLUCINATION_RE = re.compile(
 
 def _is_whisper_hallucination(text: str) -> bool:
     return bool(text) and bool(_HALLUCINATION_RE.search(text))
+
+
+# Âm đệm/nhiễu 1 âm tiết STT hay sinh ra từ tiếng ù nền khi người dùng gọi wake xong nhưng im lặng
+_NOISE_FILLERS = frozenset({
+    "ừ", "ừm", "ờ", "ờm", "ơ", "à", "ư", "hả", "hử", "hừ",
+    "ê", "ô", "a", "e", "i", "o", "u", "uh", "um", "ah", "oh",
+})
+
+
+def _is_noise_only(text: str) -> bool:
+    cleaned = re.sub(r"[^\w\s]", "", (text or "").lower()).strip()
+    if not cleaned:
+        return True
+    words = cleaned.split()
+    return len(words) == 1 and words[0] in _NOISE_FILLERS
 
 
 # --------------------------------------------------------------------------- #
@@ -296,21 +311,10 @@ class EdgeRunner:
         self._stop.set()
 
     def play(self, data: bytes) -> None:
-        """Phát loa với mic tắt (half-duplex) để loa không tự kích hoạt.
-
-        Khi đã có playback_tail_ms, không cộng dồn thêm post_playback_mute_ms của MicStream
-        để tránh khóa mic quá lâu làm mất chữ "bật"/"tắt" khi người dùng nói ngay sau "Hesta nghe".
-        """
+        """Phát loa với mic tắt (half-duplex) để loa không tự kích hoạt."""
         if not data:
             return
-        if self.cfg.playback_tail_ms:
-            try:
-                cm = self.mic.muted(post_mute_ms=0)
-            except TypeError:
-                cm = self.mic.muted()
-        else:
-            cm = self.mic.muted()
-        with cm:
+        with self.mic.muted():
             self.player.play(data)
             if self.cfg.playback_tail_ms:
                 time.sleep(self.cfg.playback_tail_ms / 1000)
@@ -493,9 +497,10 @@ class EdgeRunner:
                         self.play(self.ready_audio())
                         continue
                     audio = rest
-            # Tiếng gõ phím / va chạm (không có giọng) → bỏ, không tốn Whisper
-            if voiced_ms(audio, 0.35) < 100:
-                logger.info("Bỏ đoạn không có giọng nói (gõ phím/tiếng động) — nghe lại")
+            # Tiếng gõ phím / va chạm (không có giọng) hoặc tiếng ù nền nhỏ → bỏ, không gửi server
+            min_cmd_peak = max(220.0, self.gate_cfg.rms_threshold * 1.15)
+            if voiced_ms(audio, 0.35) < 100 or peak_rms(audio) < min_cmd_peak:
+                logger.info("Bỏ đoạn nhiễu nền/không có giọng nói — tiếp tục chờ lệnh")
                 turns -= 1
                 continue
             t0 = time.perf_counter()
@@ -503,8 +508,8 @@ class EdgeRunner:
             stt_ms = (time.perf_counter() - t0) * 1000
             logger.info("STT lệnh %.0fms: '%s'", stt_ms, text)
             turns -= 1
-            if not text.strip():
-                logger.info("Không nhận ra lời — nghe lại")
+            if not text.strip() or _is_noise_only(text):
+                logger.info("Bỏ tiếng ồn/từ đệm khi chưa có lệnh ('%s') — tiếp tục chờ", text)
                 self._save_command(audio, text, None, stt_ms)
                 continue
             resp = self.handle_command(text, t_speech_end=t0, stt_ms=stt_ms)
