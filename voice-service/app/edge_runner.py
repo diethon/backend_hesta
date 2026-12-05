@@ -61,10 +61,10 @@ class EdgeConfig:
     player_cmd: list[str] = field(default_factory=lambda: [
         "ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", "-i", "pipe:0",
     ])
-    playback_tail_ms: int = 240                 # loa Bluetooth trễ → tắt mic thêm sau khi phát (không cộng dồn post_playback_mute_ms)
+    playback_tail_ms: int = 400                 # loa Bluetooth trễ → tắt mic thêm sau khi phát
     # Câu lệnh có khoảng nghỉ giữa các từ dài hơn "Hesta" → ngắt câu sau 800ms im lặng
     command_max_silence_ms: int = 800
-    command_preroll_ms: int = 640               # giữ 640ms trước khi vượt ngưỡng RMS để không nuốt "bật"/"tắt" đầu câu
+    command_preroll_ms: int = 400
     # Tài nguyên
     nice: int = 10
     wake_cpu_cores: list[int] = field(default_factory=list)      # VD [2, 3] (A55)
@@ -296,21 +296,10 @@ class EdgeRunner:
         self._stop.set()
 
     def play(self, data: bytes) -> None:
-        """Phát loa với mic tắt (half-duplex) để loa không tự kích hoạt.
-
-        Khi đã có playback_tail_ms, không cộng dồn thêm post_playback_mute_ms của MicStream
-        để tránh khóa mic quá lâu làm mất chữ "bật"/"tắt" khi người dùng nói ngay sau "Hesta nghe".
-        """
+        """Phát loa với mic tắt (half-duplex) để loa không tự kích hoạt."""
         if not data:
             return
-        if self.cfg.playback_tail_ms:
-            try:
-                cm = self.mic.muted(post_mute_ms=0)
-            except TypeError:
-                cm = self.mic.muted()
-        else:
-            cm = self.mic.muted()
-        with cm:
+        with self.mic.muted():
             self.player.play(data)
             if self.cfg.playback_tail_ms:
                 time.sleep(self.cfg.playback_tail_ms / 1000)

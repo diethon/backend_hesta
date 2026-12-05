@@ -48,7 +48,7 @@ class STTConfig:
     decoding_method: str = "modified_beam_search"  # "greedy_search" | "modified_beam_search"
     max_active_paths: int = 4
     hotwords_score: float = 2.0
-    pad_head_ms: int = 250             # đệm đầu giúp RNNT không nuốt âm tiết đầu (đã kiểm chứng 50/51 trên regression)
+    pad_head_ms: int = 250             # đệm đầu giúp RNNT không nuốt âm tiết đầu
     pad_tail_ms: int = 500             # đệm cuối để RNNT flush hết khung âm tiết cuối
     normalize_peak: float = 0.8        # khuếch đại nhẹ giọng nói nhỏ (0 = tắt)
 
@@ -242,8 +242,8 @@ class SpeechToText:
         if peak < 1e-4:
             return STTResult(text="", language=self.config.language, confidence=0.0, duration_ms=0.0)
 
-        # Khuếch đại nhẹ giọng nói nhỏ (chỉ khi vượt sàn nhiễu 0.012 để không phóng đại tiếng ồn im lặng)
-        if self.config.normalize_peak and 0.012 <= peak < self.config.normalize_peak:
+        # Khuếch đại nhẹ giọng nói nhỏ (chỉ khi vượt sàn nhiễu 0.02 để không phóng đại tiếng ồn im lặng)
+        if self.config.normalize_peak and 0.02 <= peak < self.config.normalize_peak:
             samples = np.clip(samples * (self.config.normalize_peak / peak), -1.0, 1.0)
 
         # Đệm im lặng đầu/cuối để RNNT không nuốt âm tiết biên
