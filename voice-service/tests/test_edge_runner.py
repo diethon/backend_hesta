@@ -342,3 +342,33 @@ def test_save_command_audio_writes_wav_and_json(tmp_path):
     assert len(wavs) == 1
     info = json.loads(wavs[0].with_suffix(".json").read_text(encoding="utf-8"))
     assert info["whisper"] == "bật đèn" and info["success"] is True
+
+
+def test_play_does_not_stack_post_playback_mute_when_tail_set():
+    seen_post_mute = []
+
+    class RecordingMic(FakeMic):
+        @contextmanager
+        def muted(self, post_mute_ms=None):
+            seen_post_mute.append(post_mute_ms)
+            self.mute_count += 1
+            yield
+
+    mic = RecordingMic()
+    r = _runner(mic, [], [])
+    r.cfg.playback_tail_ms = 10
+    r.play(b"AUDIO")
+    assert seen_post_mute == [0]
+
+
+def test_command_gate_preroll_captures_quiet_leading_syllable():
+    # Âm đầu nhỏ hơn ngưỡng RMS (như chữ "bật"/"tắt" nói nhẹ) kéo dài 320ms ngay trước từ to
+    quiet_lead = (_speech(0.32).astype(np.float32) * 0.05).astype(np.int16)  # RMS ~120 < 200
+    loud_body = _speech(0.64)  # RMS ~2300 >= 200
+    mic = FakeMic(_silence(0.24), quiet_lead, loud_body, _silence(0.64))
+    r = _runner(mic, [], [])
+    r.cmd_gate = type(r.cmd_gate)(__import__("dataclasses").replace(r.cmd_gate.config, preroll_ms=640))
+    audio = r.capture_segment(start_timeout_s=2.0, max_len_s=5.0)
+    assert audio is not None
+    # Phải giữ được cả phần quiet_lead (~320ms) + loud_body (~640ms) thay vì cắt cụt ở đầu loud_body
+    assert len(audio) >= int(16000 * (0.32 + 0.64))
