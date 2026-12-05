@@ -342,3 +342,23 @@ def test_save_command_audio_writes_wav_and_json(tmp_path):
     assert len(wavs) == 1
     info = json.loads(wavs[0].with_suffix(".json").read_text(encoding="utf-8"))
     assert info["whisper"] == "bật đèn" and info["success"] is True
+
+
+def test_noise_filler_after_wake_is_ignored_silently():
+    # Người dùng gọi Hesta xong im lặng, mic chỉ bắt tiếng ù nền STT ra 'ừ' → không gửi server / không báo lỗi
+    mic = FakeMic(_speech(0.7), _silence(0.6), _speech(0.8), _silence(0.6), _silence(1.5))
+    r = _runner(mic, ["Hesta"], ["ừ"])
+    r.step_idle()
+    assert r.command_stt.calls == 1
+    assert r.client.sent == []
+    assert r.player.played == [b"READY"]  # chỉ phát âm báo wake, KHÔNG phát "Tôi không hiểu..."
+
+
+def test_real_short_command_not_filtered_as_noise():
+    from app.edge_runner import _is_noise_only
+    assert _is_noise_only("ừ")
+    assert _is_noise_only("à.")
+    assert not _is_noise_only("tắt")
+    assert not _is_noise_only("bật")
+    assert not _is_noise_only("dừng")
+    assert not _is_noise_only("tắt đi")

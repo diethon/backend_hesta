@@ -69,7 +69,7 @@ public class MqttDeviceCommandServiceImpl implements DeviceCommandService {
 
     /** Parameters forwarded in the compact gate/door payload (fingerprint management, face-unlock auto close). */
     static final List<String> DOOR_PAYLOAD_PARAM_KEYS =
-            List.of("fingerprintId", "enrollmentId", "enabled", "autoCloseSeconds");
+            List.of("fingerprintId", "enrollmentId", "enabled", "autoCloseSeconds", "angle");
 
     @org.springframework.beans.factory.annotation.Value("${mqtt.topic.prefix:hesta/nodes}")
     private String topicPrefix;

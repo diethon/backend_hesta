@@ -66,6 +66,8 @@ INFERENCE_HEIGHT = 480
 # ==============================================================================
 MQTT_HOST = os.getenv("HESTA_MQTT_HOST", "192.168.88.120")
 MQTT_PORT = int(os.getenv("HESTA_MQTT_PORT", "1883"))
+MQTT_USERNAME = os.getenv("HESTA_MQTT_USERNAME")
+MQTT_PASSWORD = os.getenv("HESTA_MQTT_PASSWORD")
 MQTT_TOPIC_FALL_EVENT = "hesta/sensor/fall-detection/{deviceId}/event"
 MQTT_TOPIC_SIREN_CMD = "hesta/actuators/siren"
 

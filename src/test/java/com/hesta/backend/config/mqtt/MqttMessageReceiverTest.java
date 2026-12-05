@@ -247,6 +247,24 @@ class MqttMessageReceiverTest {
     }
 
     @Test
+    void stateMessageWithFlameAndSmokeFlagsIsStoredAsDetectorReadings() {
+        UUID nodeId = UUID.randomUUID();
+        UUID deviceId = UUID.randomUUID();
+        String payload = "{\"state\":{\"flame\":true,\"smoke\":\"DETECTED\",\"temperature\":24}}";
+
+        receiver.handleMessage(MessageBuilder.withPayload(payload)
+                .setHeader(MqttHeaders.RECEIVED_TOPIC, "hesta/nodes/" + nodeId + "/devices/" + deviceId + "/state")
+                .build());
+
+        verify(telemetryService).processTelemetry(contains("/state"), argThat(p ->
+                "flame".equals(p.getMetricType()) && java.math.BigDecimal.ONE.equals(p.getValue())));
+        verify(telemetryService).processTelemetry(contains("/state"), argThat(p ->
+                "smoke_detected".equals(p.getMetricType()) && java.math.BigDecimal.ONE.equals(p.getValue())));
+        // /state may come from an AC setpoint: temperature is not treated as a measurement there.
+        verify(telemetryService, never()).processTelemetry(any(), argThat(p -> "temperature".equals(p.getMetricType())));
+    }
+
+    @Test
     void flatMapTelemetryWithTempKeyNormalizesMetricTypeToTemperature() {
         UUID nodeId = UUID.randomUUID();
         UUID deviceId = UUID.randomUUID();

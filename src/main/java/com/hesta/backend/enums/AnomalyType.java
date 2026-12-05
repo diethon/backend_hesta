@@ -6,6 +6,7 @@ package com.hesta.backend.enums;
 public enum AnomalyType {
     GAS_LEAKAGE,
     SMOKE_DETECTED,
+    FIRE_DETECTED,
     HIGH_TEMPERATURE,
     SENSOR_OFFLINE
 }
