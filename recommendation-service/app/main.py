@@ -7,7 +7,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, status
 
 from app.config import settings
 from app.model import model_manager
-from app.pipeline import ColdStartException, list_homes_with_actions, load_events_from_db
+from app.pipeline import ColdStartException, list_homes_with_actions, load_events_from_db, ping_db
 from app.schemas import (
     BatchRecommendationRequest,
     BatchRecommendationResponse,
@@ -46,6 +46,11 @@ def parse_time(value: Optional[str]) -> Optional[datetime]:
 
 @app.get("/health", response_model=HealthResponse)
 def health():
+    try:
+        ping_db()
+    except Exception as exc:
+        logger.error("Health check: database unreachable: %s", exc)
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Database unreachable")
     return HealthResponse(status="UP", version=settings.APP_VERSION,
                           timestamp=datetime.now(timezone.utc).isoformat())
 
