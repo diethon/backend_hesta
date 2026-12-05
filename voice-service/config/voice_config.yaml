@@ -46,8 +46,9 @@ edge:
   ready_texts: ["Hét ta nghe", "Hét ta đây", "Dạ, em nghe", "Dạ"]  # viết "Hét ta" (2 tiếng) để TTS tiếng Việt đọc đúng
   listen_timeout_s: 5.0
   max_command_s: 10.0
-  playback_tail_ms: 200      # tắt mic thêm sau khi phát (laptop 200; loa Bluetooth trên Pi nên 400)
+  playback_tail_ms: 160      # tắt mic thêm sau khi phát (laptop 160; loa Bluetooth trên Pi nên 240 — không còn cộng dồn post_playback_mute_ms)
   command_max_silence_ms: 600  # câu lệnh: ngắt sau 600ms im lặng (cân bằng phản hồi nhanh và tránh cắt câu)
+  command_preroll_ms: 640    # giữ 640ms trước khi RMS vượt ngưỡng để không mất chữ "bật"/"tắt" đầu câu
   player_cmd: ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", "-i", "pipe:0"]
   nice: 10
   wake_cpu_cores: []         # VD [2, 3] (A55) — đặt sau khi đo trên Pi
@@ -70,10 +71,10 @@ edge:
     hotwords: "cửa cuốn, mở cửa cuốn, đóng cửa cuốn, dừng cửa cuốn, đèn chiếu, phòng khách, phòng ngủ, phòng bếp, độ sáng, điều hòa, ổ cắm, bật đèn, tắt đèn, tắt quạt, tắt điều hòa, kịch bản, chế độ, buồn ngủ, chơi game, rèm, quạt, bật, tắt"
   mic:
     device: "USB"            # chuỗi con tên mic (arecord -l / --list); mic laptop: "Realtek"; trống = mặc định
-    post_playback_mute_ms: 150
+    post_playback_mute_ms: 80
     chunk_ms: 80
   audio_gate:
-    preroll_ms: 240
+    preroll_ms: 400
     max_silence_ms: 480
 tts:
   # gtts = giọng Google (Đức chọn giữ, 2026-12-01; cần internet, ~0.5s/câu mới, có cache đĩa)
