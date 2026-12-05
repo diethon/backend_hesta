@@ -49,10 +49,21 @@ public class GestureShortcutServiceImpl implements GestureShortcutService {
     /**
      * home_gesture_bindings.context of the row that holds the gesture settings, kept in the same JSON shape
      * (no new table): {@code {"IDLE_TIMEOUT_SECONDS": {"action": "SET", "target": "60"},
+     * "SPEAKER_ANNOUNCEMENTS": {"action": "SET", "target": "true"},
+     * "REQUIRE_ACTIVATION": {"action": "SET", "target": "true"},
      * "DISABLED_DEVICE:<uuid>": {"action": "DISABLED", "target": "<uuid>"}}}.
      */
     static final String SETTINGS_CONTEXT = "SETTINGS";
     static final String IDLE_TIMEOUT_KEY = "IDLE_TIMEOUT_SECONDS";
+    /** Gesture camera reads its results aloud on the home speaker (gestures only; the voice assistant is separate). */
+    static final String SPEAKER_ANNOUNCEMENTS_KEY = "SPEAKER_ANNOUNCEMENTS";
+    public static final boolean DEFAULT_SPEAKER_ANNOUNCEMENTS = true;
+    /**
+     * Gesture control must be started with the start gesture (SHAKA on both hands). Off = the camera controls the
+     * devices as soon as it sees a gesture, and the idle timeout does not apply.
+     */
+    static final String REQUIRE_ACTIVATION_KEY = "REQUIRE_ACTIVATION";
+    public static final boolean DEFAULT_REQUIRE_ACTIVATION = true;
     static final String DISABLED_DEVICE_PREFIX = "DISABLED_DEVICE:";
     /** Without a setting, gesture control turns itself off after 60 s without any recognized gesture. */
     public static final int DEFAULT_IDLE_TIMEOUT_SECONDS = 60;
@@ -168,7 +179,7 @@ public class GestureShortcutServiceImpl implements GestureShortcutService {
     }
 
     /**
-     * Saves the idle timeout and / or the devices excluded from gesture control (null = keep). Every gesture type
+     * Saves the idle timeout, the start-gesture requirement, the speaker announcements and / or the devices excluded from gesture control (null = keep). Every gesture type
      * keeps at least one enabled device, so a device can only be excluded when its type has 2 or more devices.
      * Shortcuts that select a device which is now disabled, or which became a default device (the first enabled
      * device of its type), are removed: such a device can no longer have a shortcut.
@@ -187,6 +198,10 @@ public class GestureShortcutServiceImpl implements GestureShortcutService {
         if (idleTimeout < 0 || idleTimeout > MAX_IDLE_TIMEOUT_SECONDS) {
             throw invalid("Thời gian tự tắt phải từ 0 đến " + MAX_IDLE_TIMEOUT_SECONDS + " giây");
         }
+        boolean speakerAnnouncements = request.speakerAnnouncements() != null
+                ? request.speakerAnnouncements() : speakerAnnouncementsOf(row.getBindings());
+        boolean requireActivation = request.requireActivation() != null
+                ? request.requireActivation() : requireActivationOf(row.getBindings());
 
         TargetIndex index = loadIndex(homeId);
         Set<UUID> disabled;
@@ -215,6 +230,10 @@ public class GestureShortcutServiceImpl implements GestureShortcutService {
 
         Map<String, GestureBindingDocument.Value> entries = new LinkedHashMap<>();
         entries.put(IDLE_TIMEOUT_KEY, new GestureBindingDocument.Value("SET", Integer.toString(idleTimeout)));
+        entries.put(SPEAKER_ANNOUNCEMENTS_KEY,
+                new GestureBindingDocument.Value("SET", Boolean.toString(speakerAnnouncements)));
+        entries.put(REQUIRE_ACTIVATION_KEY,
+                new GestureBindingDocument.Value("SET", Boolean.toString(requireActivation)));
         disabled.forEach(id -> entries.put(DISABLED_DEVICE_PREFIX + id,
                 new GestureBindingDocument.Value("DISABLED", id.toString())));
         row.setBindings(new GestureBindingDocument(entries));
@@ -253,7 +272,28 @@ public class GestureShortcutServiceImpl implements GestureShortcutService {
     private static GestureSettingsResponse toSettingsResponse(UUID homeId, boolean canEdit, HomeGestureBinding row) {
         GestureBindingDocument document = row != null ? row.getBindings() : null;
         return new GestureSettingsResponse(homeId, canEdit, idleTimeoutOf(document),
-                List.copyOf(disabledDevicesOf(document)), row != null ? row.getUpdatedAt() : null);
+                List.copyOf(disabledDevicesOf(document)), speakerAnnouncementsOf(document),
+                requireActivationOf(document), row != null ? row.getUpdatedAt() : null);
+    }
+
+    static boolean speakerAnnouncementsOf(GestureBindingDocument document) {
+        return booleanOf(document, SPEAKER_ANNOUNCEMENTS_KEY, DEFAULT_SPEAKER_ANNOUNCEMENTS);
+    }
+
+    static boolean requireActivationOf(GestureBindingDocument document) {
+        return booleanOf(document, REQUIRE_ACTIVATION_KEY, DEFAULT_REQUIRE_ACTIVATION);
+    }
+
+    private static boolean booleanOf(GestureBindingDocument document, String key, boolean fallback) {
+        GestureBindingDocument.Value value = document != null ? document.getEntries().get(key) : null;
+        if (value == null || value.target() == null) {
+            return fallback;
+        }
+        String raw = value.target().trim();
+        if ("true".equalsIgnoreCase(raw)) {
+            return true;
+        }
+        return "false".equalsIgnoreCase(raw) ? false : fallback;
     }
 
     static int idleTimeoutOf(GestureBindingDocument document) {
