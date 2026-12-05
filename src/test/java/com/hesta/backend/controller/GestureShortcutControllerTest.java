@@ -140,20 +140,27 @@ class GestureShortcutControllerTest {
     @Test
     void gestureSettings_getAndPut_routeToService() throws Exception {
         when(service.getSettings(userId, homeId))
-                .thenReturn(new GestureSettingsResponse(homeId, true, 60, List.of(deviceId), null));
+                .thenReturn(new GestureSettingsResponse(homeId, true, 60, List.of(deviceId), true, true, null));
         when(service.updateSettings(eq(userId), eq(homeId), argThat(r ->
-                r.idleTimeoutSeconds() == 30 && r.disabledDeviceIds().equals(List.of(deviceId)))))
-                .thenReturn(new GestureSettingsResponse(homeId, true, 30, List.of(deviceId), null));
+                r.idleTimeoutSeconds() == 30 && r.disabledDeviceIds().equals(List.of(deviceId))
+                        && Boolean.FALSE.equals(r.speakerAnnouncements())
+                        && Boolean.FALSE.equals(r.requireActivation()))))
+                .thenReturn(new GestureSettingsResponse(homeId, true, 30, List.of(deviceId), false, false, null));
         String url = "/api/v1/homes/" + homeId + "/gesture-settings";
         mvc.perform(get(url).with(authentication(principal())))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.result.idleTimeoutSeconds").value(60))
+                .andExpect(jsonPath("$.result.speakerAnnouncements").value(true))
+                .andExpect(jsonPath("$.result.requireActivation").value(true))
                 .andExpect(jsonPath("$.result.disabledDeviceIds[0]").value(deviceId.toString()));
         mvc.perform(put(url).with(authentication(principal()))
                         .contentType("application/json")
-                        .content("{\"idleTimeoutSeconds\":30,\"disabledDeviceIds\":[\"" + deviceId + "\"]}"))
+                        .content("{\"idleTimeoutSeconds\":30,\"disabledDeviceIds\":[\"" + deviceId + "\"],"
+                                + "\"speakerAnnouncements\":false,\"requireActivation\":false}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.result.idleTimeoutSeconds").value(30));
+                .andExpect(jsonPath("$.result.idleTimeoutSeconds").value(30))
+                .andExpect(jsonPath("$.result.speakerAnnouncements").value(false))
+                .andExpect(jsonPath("$.result.requireActivation").value(false));
     }
 
     @Test
