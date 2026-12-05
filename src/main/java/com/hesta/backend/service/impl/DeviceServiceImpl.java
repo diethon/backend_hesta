@@ -1637,7 +1637,8 @@ public class DeviceServiceImpl implements DeviceService {
                 case "GATE", "GATE_MOTOR", "ROLLING_DOOR", "DOOR", "CURTAIN" -> {
 
                     result.put("GATE", List.of("OPEN", "CLOSE", "STOP", "GATE_OPEN", "GATE_CLOSE", "GATE_STOP"));
-
+                    // The main door is a servo that can stop at any angle (0–90°).
+                    if ("DOOR".equals(type)) result.put("POSITION", List.of("SET_ANGLE"));
                 }
 
                 case "IR_REMOTE" -> {

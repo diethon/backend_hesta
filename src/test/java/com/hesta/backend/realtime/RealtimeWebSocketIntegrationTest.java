@@ -3,7 +3,13 @@ package com.hesta.backend.realtime;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hesta.backend.config.SecurityConfig;
+import com.hesta.backend.entity.EdgeNode;
+import com.hesta.backend.entity.Home;
+import com.hesta.backend.entity.HomeMember;
+import com.hesta.backend.entity.User;
 import com.hesta.backend.enums.AccountStatus;
+import com.hesta.backend.falldetection.dto.FallIncidentEventDTO;
+import com.hesta.backend.falldetection.service.FallIncidentServiceImpl;
 import com.hesta.backend.realtime.config.RealtimeConfig;
 import com.hesta.backend.realtime.config.RealtimeWebSocketConfig;
 import com.hesta.backend.realtime.model.RealtimeEvent;
@@ -14,6 +20,8 @@ import com.hesta.backend.realtime.security.RealtimeWebSocketChannelInterceptor;
 import com.hesta.backend.realtime.transport.RealtimeDestinations;
 import com.hesta.backend.realtime.transport.WebSocketRealtimeTransport;
 import com.hesta.backend.realtime.transport.WebSocketSessionManager;
+import com.hesta.backend.repository.EdgeNodeRepository;
+import com.hesta.backend.repository.HomeMemberRepository;
 import com.hesta.backend.security.CustomUserDetails;
 import com.hesta.backend.security.CustomUserDetailsService;
 import com.hesta.backend.security.CustomAccessDeniedHandler;
@@ -39,6 +47,7 @@ import org.springframework.messaging.simp.stomp.StompFrameHandler;
 import org.springframework.messaging.simp.stomp.StompHeaders;
 import org.springframework.messaging.simp.stomp.StompSession;
 import org.springframework.messaging.simp.stomp.StompSessionHandlerAdapter;
+import org.springframework.messaging.simp.user.SimpUserRegistry;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.ActiveProfiles;
@@ -48,6 +57,7 @@ import org.springframework.web.socket.messaging.WebSocketStompClient;
 
 import java.lang.reflect.Type;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CountDownLatch;
@@ -84,7 +94,10 @@ class RealtimeWebSocketIntegrationTest {
     private RealtimeSubscriptionService subscriptionService;
 
     @MockitoBean
-    private com.hesta.backend.repository.HomeMemberRepository homeMemberRepository;
+    private HomeMemberRepository homeMemberRepository;
+
+    @MockitoBean
+    private EdgeNodeRepository edgeNodeRepository;
 
     @MockitoBean
     private com.hesta.backend.service.HomeAuthorizationService homeAuthorizationService;
@@ -94,6 +107,12 @@ class RealtimeWebSocketIntegrationTest {
 
     @Autowired
     private ObjectMapper objectMapper;
+
+    @Autowired
+    private FallIncidentServiceImpl fallIncidentService;
+
+    @Autowired
+    private SimpUserRegistry simpUserRegistry;
 
     private WebSocketStompClient stompClient;
     private ThreadPoolTaskScheduler clientTaskScheduler;
@@ -165,6 +184,62 @@ class RealtimeWebSocketIntegrationTest {
     }
 
     @Test
+    void fallFromRegisteredCamera_deliversCountdownAndDismissalOnlyToItsHome() throws Exception {
+        String cameraCode = "cam_livingroom_01";
+        String destination = "/user" + FallIncidentServiceImpl.USER_FALL_DESTINATION;
+        Home apartment109 = Home.builder().id(UUID.randomUUID()).name("Căn hộ 109").build();
+        Home binhHome = Home.builder().id(UUID.randomUUID()).name("Nhà của Bình").build();
+        User apartmentMember = User.builder().id(UUID.randomUUID()).email("apartment109@example.com").build();
+        User binhMember = User.builder().id(UUID.randomUUID()).email("binh@example.com").build();
+        when(edgeNodeRepository.findByNodeCodeWithHome(cameraCode))
+                .thenReturn(Optional.of(EdgeNode.builder().nodeCode(cameraCode).home(apartment109).build()));
+        when(homeMemberRepository.findByHomeIdWithUser(apartment109.getId()))
+                .thenReturn(List.of(HomeMember.builder().home(apartment109).user(apartmentMember).build()));
+        when(homeMemberRepository.findByHomeIdWithUser(binhHome.getId()))
+                .thenReturn(List.of(HomeMember.builder().home(binhHome).user(binhMember).build()));
+        authenticateFallMember("apartment109-token", apartmentMember);
+        authenticateFallMember("binh-token", binhMember);
+
+        stompSession = connect("apartment109-token");
+        StompSession binhSession = connect("binh-token");
+        BlockingQueue<JsonNode> apartmentEvents = new LinkedBlockingQueue<>();
+        BlockingQueue<JsonNode> binhEvents = new LinkedBlockingQueue<>();
+        try {
+            stompSession.subscribe(destination, jsonFrameHandler(apartmentEvents));
+            binhSession.subscribe(destination, jsonFrameHandler(binhEvents));
+            for (int attempt = 0; attempt < 100 && fallSubscriptionCount(destination) != 2; attempt++) {
+                Thread.sleep(20);
+            }
+            assertThat(fallSubscriptionCount(destination)).isEqualTo(2);
+
+            var incident = fallIncidentService.processIncomingFallEvent(FallIncidentEventDTO.builder()
+                    .deviceId(cameraCode)
+                    .eventType("FALL_DETECTED")
+                    .incidentClassification("ACCIDENTAL_FALL")
+                    .build());
+            try {
+                JsonNode countdown = apartmentEvents.poll(5, TimeUnit.SECONDS);
+                assertThat(countdown).as("fall event for Căn hộ 109").isNotNull();
+                assertThat(countdown.path("id").asText()).isEqualTo(incident.getId().toString());
+                assertThat(countdown.path("homeId").asText()).isEqualTo(apartment109.getId().toString());
+                assertThat(countdown.path("state").asText()).isEqualTo("SUSPECTED_COUNTDOWN");
+                assertThat(countdown.path("countdownRemainingSec").asInt()).isEqualTo(30);
+            } finally {
+                fallIncidentService.dismissIncident(incident.getId(), "Tôi ổn");
+            }
+            JsonNode dismissal = apartmentEvents.poll(5, TimeUnit.SECONDS);
+            assertThat(dismissal).isNotNull();
+            assertThat(dismissal.path("id").asText()).isEqualTo(incident.getId().toString());
+            assertThat(dismissal.path("state").asText()).isEqualTo("FALSE_ALARM");
+            assertThat(binhEvents.poll(500, TimeUnit.MILLISECONDS)).isNull();
+        } finally {
+            if (binhSession.isConnected()) {
+                binhSession.disconnect();
+            }
+        }
+    }
+
+    @Test
     void connect_withoutStompBearerToken_rejectsAnonymousConnection() {
         assertThatThrownBy(() -> connect(null))
                 .isInstanceOf(ExecutionException.class);
@@ -206,13 +281,27 @@ class RealtimeWebSocketIntegrationTest {
     }
 
     private CustomUserDetails principal(UUID userId) {
+        return principal(userId, "member@example.com");
+    }
+
+    private CustomUserDetails principal(UUID userId, String email) {
         return new CustomUserDetails(
                 userId,
-                "member@example.com",
+                email,
                 "",
                 AccountStatus.ACTIVE,
                 List.of(() -> "ROLE_USER")
         );
+    }
+
+    private void authenticateFallMember(String token, User user) {
+        when(jwtTokenProvider.validateToken(token)).thenReturn(true);
+        when(jwtTokenProvider.getUserIdFromToken(token)).thenReturn(user.getId());
+        when(userDetailsService.loadUserById(user.getId())).thenReturn(principal(user.getId(), user.getEmail()));
+    }
+
+    private int fallSubscriptionCount(String destination) {
+        return simpUserRegistry.findSubscriptions(subscription -> destination.equals(subscription.getDestination())).size();
     }
 
     private record TestPayload(String value) {
@@ -231,6 +320,7 @@ class RealtimeWebSocketIntegrationTest {
             WebSocketRealtimeTransport.class,
             WebSocketSessionManager.class,
             RealtimeEventPublisherImpl.class,
+            FallIncidentServiceImpl.class,
             SecurityConfig.class,
             InternalApiKeyFilter.class,
             JwtAuthenticationFilter.class,
