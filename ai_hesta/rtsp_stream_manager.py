@@ -19,6 +19,27 @@ import cv2
 import numpy as np
 
 
+# Cameras this webcam reader must never take when it searches for the webcam after a USB re-enumeration.
+# The RealSense D455 on the Orange Pi belongs to the perception service (gesture / face / garage cameras):
+# grabbing it there leaves the perception camera with "Device or resource busy".
+# Env HESTA_WEBCAM_EXCLUDE: comma-separated name fragments (case-insensitive), "" = exclude nothing.
+WEBCAM_EXCLUDE = [p.strip().lower() for p in os.getenv("HESTA_WEBCAM_EXCLUDE", "RealSense").split(",") if p.strip()]
+
+
+def _video_device_name(device_index: int) -> str:
+    """V4L2 device name of /dev/video<index> (Linux), "" if unknown."""
+    try:
+        with open(f"/sys/class/video4linux/video{device_index}/name", encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def _is_excluded_camera(device_index: int) -> bool:
+    name = _video_device_name(device_index).lower()
+    return bool(name) and any(part in name for part in WEBCAM_EXCLUDE)
+
+
 class RTSPStreamManager:
     """
     Production-grade threaded camera reader for both IP Camera (RTSP) and Webcam.
@@ -111,7 +132,11 @@ class RTSPStreamManager:
 
     def _try_open_usb_index(self, device_index: int) -> Tuple[Optional[cv2.VideoCapture], Optional[np.ndarray]]:
         """Open a V4L2/USB webcam index with low-latency MJPG settings and verify 1st frame."""
-        cap = cv2.VideoCapture(device_index)
+        if _is_excluded_camera(device_index):
+            return None, None
+        # Linux: force V4L2 so index N is exactly /dev/videoN (the name checked above); other backends
+        # (e.g. OpenCV's Orbbec/obsensor probe) may number cameras differently.
+        cap = cv2.VideoCapture(device_index, cv2.CAP_V4L2) if os.path.isdir("/sys/class/video4linux") else cv2.VideoCapture(device_index)
         try:
             # Configure live USB webcam BEFORE BUFFERSIZE so V4L2 keeps buffer=1
             cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'MJPG'))
@@ -171,6 +196,7 @@ class RTSPStreamManager:
                     new_cap = None
         elif isinstance(self.source, int):
             candidates = [self.source] + [idx for idx in range(5) if idx != self.source]
+            candidates = [idx for idx in candidates if not _is_excluded_camera(idx)]
             for idx in candidates:
                 cand_cap, cand_frame = self._try_open_usb_index(idx)
                 if cand_cap is not None and cand_frame is not None:
