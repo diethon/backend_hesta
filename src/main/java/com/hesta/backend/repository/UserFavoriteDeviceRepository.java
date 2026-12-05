@@ -19,6 +19,14 @@ public interface UserFavoriteDeviceRepository extends JpaRepository<UserFavorite
     boolean existsByUserIdAndDeviceId(UUID userId, UUID deviceId);
 
     @Modifying
+    @Query(value = """
+            INSERT INTO user_favorite_devices (id, user_id, device_id, created_at)
+            VALUES (:id, :userId, :deviceId, CURRENT_TIMESTAMP)
+            ON CONFLICT DO NOTHING
+            """, nativeQuery = true)
+    int insertIfAbsent(@Param("id") UUID id, @Param("userId") UUID userId, @Param("deviceId") UUID deviceId);
+
+    @Modifying
     @Query("DELETE FROM UserFavoriteDevice f WHERE f.user.id = :userId AND f.device.id = :deviceId")
     int deleteByUserIdAndDeviceId(@Param("userId") UUID userId, @Param("deviceId") UUID deviceId);
 }
