@@ -185,7 +185,10 @@ public class MqttDeviceCommandServiceImpl implements DeviceCommandService {
                 || "SET_COLOR".equalsIgnoreCase(action)
                 || "SET_SPEED".equalsIgnoreCase(action)
                 || "SET_FAN_SPEED".equalsIgnoreCase(action)
-                || "SET_FAN".equalsIgnoreCase(action);
+                || "SET_FAN".equalsIgnoreCase(action)
+                // TV remote keys (app remote, gesture arrow / volume modes) come in quick bursts: each key must
+                // reach the TV at once, not be rejected while the previous key still waits for its ACK.
+                || "TV_KEY".equalsIgnoreCase(action);
         long antiSpamWindowMs = isColorOrDimmer ? 60L : 400L;
         if (lastStartTime != null && (now - lastStartTime < antiSpamWindowMs)) {
             // Only human double-clicks are spam; emergency STOP & scenes/automations pass through.

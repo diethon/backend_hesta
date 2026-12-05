@@ -164,7 +164,6 @@ public final class GestureCatalog {
             new Action("FAN_SPEED_NEXT", "Tốc độ quạt AC tiếp theo", Set.of("AC"), TARGET_NONE),
             new Action("FAN_SPEED_PREV", "Tốc độ quạt AC trước đó", Set.of("AC"), TARGET_NONE),
             new Action("TIMER_SETUP", "Vào chế độ hẹn giờ tắt", Set.of("AC"), TARGET_NONE),
-            new Action("CANCEL_TIMER", "Hủy hẹn giờ", Set.of("AC"), TARGET_NONE),
             new Action("OPEN", "Mở", OPENABLE_DEVICES, TARGET_NONE),
             new Action("CLOSE", "Đóng", OPENABLE_DEVICES, TARGET_NONE),
             new Action("STOP", "Dừng", OPENABLE_DEVICES, TARGET_NONE),
@@ -270,7 +269,7 @@ public final class GestureCatalog {
                 "CIRCLE_CW", "MODE_NEXT", "CIRCLE_CCW", "MODE_PREV",
                 "SHAKA", "SWING_TOGGLE",
                 "SWIPE_RIGHT", "FAN_SPEED_NEXT", "SWIPE_LEFT", "FAN_SPEED_PREV",
-                "THREE_FINGERS", "TIMER_SETUP", "THUMBS_DOWN", "CANCEL_TIMER"));
+                "THREE_FINGERS", "TIMER_SETUP"));
 
         // TV: POINTING only enters the arrow-key mode, TWO_FINGERS the volume mode (perception service)
         Map<String, String> tv = new LinkedHashMap<>(power);

@@ -453,6 +453,34 @@ class MqttDeviceCommandServiceImplTest {
     }
 
     @Test
+    @DisplayName("TV: rapid TV_KEY presses (volume / arrows) are all sent, not rejected while one waits for ACK")
+    void testSendCommand_TvKeyBurstNotRejected() {
+        Device tv = Device.builder()
+                .id(deviceId)
+                .name("TV")
+                .deviceType("TV")
+                .localId("tv_1")
+                .node(ledDevice.getNode())
+                .currentState(new HashMap<>())
+                .build();
+        when(deviceRepository.findByIdWithNode(deviceId)).thenReturn(Optional.of(tv));
+
+        java.util.List<CommandResult> results = new java.util.ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            results.add(commandService
+                    .sendCommand(deviceId, "TV_KEY", new HashMap<>(Map.of("key", "VOLUME_UP")), StateChangeSource.MANUAL)
+                    .join());
+        }
+
+        assertTrue(results.stream().allMatch(CommandResult::isSuccess),
+                "every key must be accepted: " + results);
+        // Each command is published to every target topic of the node: 3 keys reach the broker
+        org.mockito.ArgumentCaptor<String> payloads = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(mqttGateway, atLeast(3)).sendToMqtt(anyString(), anyInt(), payloads.capture());
+        assertEquals(3, payloads.getAllValues().stream().distinct().count(), "3 distinct key commands");
+    }
+
+    @Test
     @DisplayName("Gate: sendCommand registers commandId in commandDeviceMap")
     void testSendCommand_Gate_PopulatesCommandDeviceMap() {
         Device gateDevice = Device.builder()
