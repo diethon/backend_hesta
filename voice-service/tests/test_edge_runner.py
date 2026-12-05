@@ -243,7 +243,7 @@ def _template_runner(mic, cmd_texts, tpl, client=None):
 
 def test_template_wake_then_command_no_whisper_for_wake():
     mic = FakeMic(_speech(0.7), _silence(0.6), _speech(1.2), _silence(0.6))
-    r = _template_runner(mic, ["bật đèn phòng khách"], FakeTemplate())
+    r = _template_runner(mic, ["hét ta ơi", "bật đèn phòng khách"], FakeTemplate())
     r.step_idle()
     assert r.wake_stt.calls == 0
     assert r.client.sent == ["bật đèn phòng khách"]
@@ -252,19 +252,20 @@ def test_template_wake_then_command_no_whisper_for_wake():
 
 def test_template_one_shot_uses_audio_after_wake():
     mic = FakeMic(_speech(2.0), _silence(0.6))
-    r = _template_runner(mic, ["bật đèn phòng khách"], FakeTemplate(end_s=0.5))
+    r = _template_runner(mic, ["hec ta bật đèn phòng khách"], FakeTemplate(end_s=0.5))
     r.step_idle()
     assert r.client.sent == ["bật đèn phòng khách"]
     assert r.player.played == [b"RESP"]
+    assert r.command_stt.calls == 1   # lớp 2 dùng luôn văn bản làm lệnh, không STT lần 2
 
 
 def test_template_short_tail_is_not_one_shot():
     # "Hesta ơi": phần sau wake ngắn → phát "Hesta nghe" rồi chờ lệnh
     mic = FakeMic(_speech(0.8), _silence(0.6), _silence(1.5))
-    r = _template_runner(mic, [], FakeTemplate(end_s=0.5))
+    r = _template_runner(mic, ["he ta ơi"], FakeTemplate(end_s=0.5))
     r.step_idle()
     assert r.player.played == [b"READY"]
-    assert r.command_stt.calls == 0
+    assert r.command_stt.calls == 1   # chỉ lớp 2 xác thực
 
 
 def test_template_no_match_ignored():
@@ -293,7 +294,7 @@ def test_template_rewake_during_listen_replays_ready():
                 return None
             return TemplateMatch(score=5.0, template="t", end_sample=len(audio))
 
-    r = _template_runner(mic, ["bật đèn"], SeqTemplate())
+    r = _template_runner(mic, ["hét ta ơi", "hectai", "bật đèn"], SeqTemplate())
     r.step_idle()
     assert r.player.played == [b"READY", b"READY", b"RESP"]
     assert r.client.sent == ["bật đèn"]
@@ -302,16 +303,16 @@ def test_template_rewake_during_listen_replays_ready():
 def test_no_audio_in_response_falls_back_to_tts():
     mic = FakeMic(_speech(0.7), _silence(0.6), _speech(1.2), _silence(0.6))
     client = FakeClient([{"success": True, "message": "Đã bật đèn"}])
-    r = _template_runner(mic, ["bật đèn"], FakeTemplate(), client)
+    r = _template_runner(mic, ["hét ta ơi", "bật đèn"], FakeTemplate(), client)
     r.step_idle()
     assert r.player.played == [b"READY", b"READY"]  # FakeClient.tts trả b"READY"
 
 
 def test_keyboard_clicks_during_listen_skip_whisper():
     mic = FakeMic(_speech(0.7), _silence(0.6), _clicks(1.0), _silence(0.6), _speech(1.2), _silence(0.6))
-    r = _template_runner(mic, ["bật đèn"], FakeTemplate())
+    r = _template_runner(mic, ["hét ta ơi", "bật đèn"], FakeTemplate())
     r.step_idle()
-    assert r.command_stt.calls == 1          # chỉ đoạn giọng thật được đưa Whisper
+    assert r.command_stt.calls == 2          # lớp 2 + đoạn giọng thật (tiếng gõ phím không đưa STT)
     assert r.client.sent == ["bật đèn"]
 
 
@@ -335,7 +336,7 @@ def test_whisper_hallucination_dropped():
 def test_save_command_audio_writes_wav_and_json(tmp_path):
     import json
     mic = FakeMic(_speech(0.7), _silence(0.6), _speech(1.2), _silence(0.6))
-    r = _template_runner(mic, ["bật đèn"], FakeTemplate())
+    r = _template_runner(mic, ["hét ta ơi", "bật đèn"], FakeTemplate())
     r.cfg.save_command_audio = str(tmp_path / "log")
     r.step_idle()
     wavs = list((tmp_path / "log").glob("*.wav"))
@@ -362,3 +363,160 @@ def test_real_short_command_not_filtered_as_noise():
     assert not _is_noise_only("bật")
     assert not _is_noise_only("dừng")
     assert not _is_noise_only("tắt đi")
+
+
+# --------------------------------------------------------------------------- #
+# Lớp 2 xác thực wake (DTW → Zipformer VI) — chống wake nhầm khi nói chuyện thường
+# --------------------------------------------------------------------------- #
+
+def test_dtw_false_wake_rejected_by_stt_verify():
+    # DTW khớp nhầm câu nói chuyện thường → STT đọc ra câu khác "Hesta" → không wake
+    mic = FakeMic(_speech(1.2), _silence(0.6))
+    r = _template_runner(mic, ["hôm nay trời đẹp quá"], FakeTemplate())
+    r.step_idle()
+    assert r.player.played == [] and r.client.sent == []
+    assert r.wake_stats == {"dtw_hits": 1, "verified": 0, "rejected": 1}
+
+
+@pytest.mark.parametrize("text", [
+    "hét ta ơi", "hec ta ơi", "he ta ơi", "hectai", "hết ta", "Hesta ơi", "à hét ta ơi", "hét ta",
+])
+def test_verify_accepts_zipformer_variants(text):
+    from app.wake_word import WakeVerifyConfig, build_verify_matcher
+    assert build_verify_matcher(WakeVerifyConfig()).match(text) is not None
+
+
+@pytest.mark.parametrize("text", [
+    "hôm nay trời đẹp quá", "hết tiền rồi", "hẹn bà mai nhé", "hát ta nghe đi", "anh ấy hét to",
+    "hè này đi đâu", "để ta xem", "hết giờ rồi", "", "ừ",
+])
+def test_verify_rejects_normal_speech(text):
+    from app.wake_word import WakeVerifyConfig, build_verify_matcher
+    assert build_verify_matcher(WakeVerifyConfig()).match(text) is None
+
+
+def test_verify_disabled_keeps_dtw_only_behaviour():
+    from app.wake_word import WakeVerifyConfig
+    mic = FakeMic(_speech(0.8), _silence(0.6), _silence(1.5))
+    r = _template_runner(mic, [], FakeTemplate(end_s=0.5))
+    r.verifier = None
+    r.step_idle()
+    assert r.player.played == [b"READY"]
+    assert r.command_stt.calls == 0
+    assert WakeVerifyConfig(enabled=False).enabled is False
+
+
+def test_rewake_during_listen_not_triggered_by_command_matching_dtw():
+    # Đang chờ lệnh, câu lệnh ngắn bị DTW khớp nhầm → vẫn gửi lệnh (không phát lại âm báo)
+    mic = FakeMic(_speech(0.7), _silence(0.6), _speech(0.7), _silence(0.6))
+    r = _template_runner(mic, ["hét ta ơi", "tắt quạt"], FakeTemplate())
+    r.step_idle()
+    assert r.player.played == [b"READY", b"RESP"]
+    assert r.client.sent == ["tắt quạt"]
+
+
+def test_build_configs_verify_from_yaml():
+    raw = {"wake_word": {"verify": {"enabled": False, "variants": ["hesta", "hetsa"],
+                                    "phonetic_patterns": [["^he$", "^ta$"]]}}}
+    c = build_configs(raw)
+    assert c["verify"].enabled is False
+    assert c["verify"].variants == ("hesta", "hetsa")
+    assert c["verify"].phonetic_patterns == (("^he$", "^ta$"),)
+    real = build_configs(yaml.safe_load(CONFIG.read_text(encoding="utf-8")))
+    assert real["verify"].enabled is True and "hectai" in real["verify"].variants
+    assert real["verify"].head_ratio == 0.65 and real["verify"].pad_tail_ms == 1000
+
+
+# --------------------------------------------------------------------------- #
+# Loa Bluetooth: chèn im lặng đầu câu khi loa đã ngủ
+# --------------------------------------------------------------------------- #
+
+def _fake_mp3(frames=3, header=bytes((0xFF, 0xF3, 0x44, 0xC0))):
+    # MPEG-2 Layer III, 32 kbps, 24 kHz, mono (định dạng gTTS) → khung 96 byte
+    return b"".join(header + bytes([i + 1]) * 92 for i in range(frames))
+
+
+def test_mp3_silence_matches_format_and_length():
+    from app.edge_runner import mp3_silence
+    s = mp3_silence(_fake_mp3(), 300)
+    assert len(s) % 96 == 0 and len(s) // 96 == 13      # ceil(0.3s × 24000 / 576)
+    assert s[:4] == bytes((0xFF, 0xF3, 0x44, 0xC0)) and not any(s[4:96])
+    assert mp3_silence(b"RIFF....WAVEfmt ", 300) == b""    # WAV → không chèn
+    assert mp3_silence(_fake_mp3(), 0) == b""
+
+
+def test_mp3_silence_inserted_after_id3_tag():
+    from app.edge_runner import Player
+    id3 = b"ID3\x04\x00\x00\x00\x00\x00\x05" + b"x" * 5
+    data = id3 + _fake_mp3()
+    p = Player(["true"], lead_silence_ms=100)
+    out = p.with_lead_silence(data)
+    assert out.startswith(id3) and out.endswith(_fake_mp3())
+    assert out[len(id3):len(id3) + 4] == bytes((0xFF, 0xF3, 0x44, 0xC0))
+
+
+def test_lead_silence_only_after_speaker_idle(monkeypatch):
+    from app import edge_runner
+    p = edge_runner.Player(["true"], lead_silence_ms=300, lead_silence_after_idle_s=3.0)
+    data = _fake_mp3()
+    assert len(p.with_lead_silence(data)) > len(data)     # lần đầu: loa đang ngủ
+    monkeypatch.setattr(p, "_play", lambda d: None)
+    p.play(data)
+    assert p.with_lead_silence(data) == data               # vừa phát xong → không chèn
+    p._last_end -= 5
+    assert len(p.with_lead_silence(data)) > len(data)
+    assert edge_runner.Player(["true"]).with_lead_silence(data) == data   # mặc định tắt
+
+
+def test_verify_retries_head_when_full_segment_misheard():
+    # Zipformer đọc "Hesta ơi" nói nhanh thành "hết rồi"; phần đầu ("Hes-ta") đọc ra "héc ta" → wake
+    mic = FakeMic(_speech(0.8), _silence(0.6), _silence(1.5))
+    r = _template_runner(mic, ["hết rồi", "héc ta"], FakeTemplate(end_s=0.5))
+    r.step_idle()
+    assert r.player.played == [b"READY"]
+    assert r.command_stt.calls == 2 and r.client.sent == []
+    assert r.wake_stats["verified"] == 1
+
+
+def test_verify_head_retry_still_rejects_normal_speech():
+    mic = FakeMic(_speech(1.2), _silence(0.6))
+    r = _template_runner(mic, ["hết rồi", "hết"], FakeTemplate())
+    r.step_idle()
+    assert r.player.played == [] and r.wake_stats["rejected"] == 1
+
+
+def test_verify_skips_leading_hallucinated_words():
+    from app.wake_word import WakeVerifyConfig
+    mic = FakeMic(_speech(0.8), _silence(0.6), _silence(1.5))
+    r = _template_runner(mic, ["một héc ta"], FakeTemplate(end_s=0.5))
+    r.step_idle()
+    assert r.player.played == [b"READY"]
+    r2 = _template_runner(FakeMic(_speech(0.8), _silence(0.6)), ["a b c héc ta", ""], FakeTemplate())
+    r2.step_idle()                      # quá skip_tokens=2 → không wake
+    assert r2.player.played == [] and WakeVerifyConfig().skip_tokens == 2
+
+
+def test_idle_capture_keeps_context_before_segment():
+    mic = FakeMic(_silence(1.5), _speech(0.7), _silence(0.6))
+    r = _template_runner(mic, [], FakeTemplate())
+    audio = r.capture_segment(None, 8.0)
+    assert audio is not None
+    assert r._last_context is not None and len(r._last_context) == 7 * CHUNK   # 600ms // 80ms
+    r.verifier = None
+    mic2 = FakeMic(_silence(1.5), _speech(0.7), _silence(0.6))
+    r.mic = mic2
+    r.capture_segment(None, 8.0)
+    assert r._last_context is None                  # lớp 2 tắt → không giữ bộ đệm
+
+
+def test_verify_stt_shares_loaded_zipformer_with_longer_pad():
+    from app.stt import SpeechToText, STTConfig
+    cmd = SpeechToText(STTConfig(engine="sherpa_zipformer", pad_head_ms=250, pad_tail_ms=500))
+    sentinel = object()
+    cmd._sherpa = sentinel
+    r = _template_runner(FakeMic(), [], FakeTemplate())
+    r.command_stt = cmd
+    v = r._verify_stt()
+    assert v._sherpa is sentinel and v is not cmd
+    assert (v.config.pad_head_ms, v.config.pad_tail_ms) == (500, 1000)
+    assert r._verify_stt() is v                     # tạo 1 lần
