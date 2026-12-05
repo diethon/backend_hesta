@@ -58,8 +58,11 @@ public class AnomalyNotificationListener {
                     ? device.getName().trim()
                     : (event.deviceName() != null ? event.deviceName() : "Cảm biến an toàn");
 
-            String title = buildTitle(event.anomalyType(), event.severity(), event.isEscalated());
-            String message = buildMessage(event, devName, roomName);
+            boolean detector = isDetectorAlarm(event);
+            String title = detector ? buildDetectorTitle(event.anomalyType(), roomName)
+                    : buildTitle(event.anomalyType(), event.severity(), event.isEscalated());
+            String message = detector ? buildDetectorMessage(event.anomalyType(), devName, roomName)
+                    : buildMessage(event, devName, roomName);
             NotificationPriority priority = mapPriority(event.severity());
 
             for (HomeMember member : members) {
@@ -118,6 +121,24 @@ public class AnomalyNotificationListener {
             case HIGH_TEMPERATURE -> escalationPrefix + (severity == SeverityLevel.CRITICAL ? "Cảnh báo nhiệt độ cực hạn!" : "Cảnh báo nhiệt độ cao!");
             case SENSOR_OFFLINE -> "Cảnh báo cảm biến mất kết nối!";
         };
+    }
+
+    /** On/off fire and smoke detectors: the 0/1 value means nothing to a person, so the text says what to do instead. */
+    static boolean isDetectorAlarm(AnomalyRaisedEvent event) {
+        return event.anomalyType() == AnomalyType.FIRE_DETECTED
+                || (event.anomalyType() == AnomalyType.SMOKE_DETECTED && "smoke_detected".equalsIgnoreCase(event.metric()));
+    }
+
+    static String buildDetectorTitle(AnomalyType type, String roomName) {
+        return type == AnomalyType.FIRE_DETECTED
+                ? "🔥 CHÁY tại " + roomName + "!"
+                : "💨 Phát hiện KHÓI tại " + roomName + "!";
+    }
+
+    static String buildDetectorMessage(AnomalyType type, String devName, String roomName) {
+        return type == AnomalyType.FIRE_DETECTED
+                ? String.format("%s ở %s vừa phát hiện lửa. Kiểm tra ngay, ngắt điện/gas nếu an toàn và gọi 114 khi cần.", devName, roomName)
+                : String.format("%s ở %s vừa phát hiện khói. Kiểm tra ngay nguồn cháy.", devName, roomName);
     }
 
     private String buildMessage(AnomalyRaisedEvent event, String devName, String roomName) {
