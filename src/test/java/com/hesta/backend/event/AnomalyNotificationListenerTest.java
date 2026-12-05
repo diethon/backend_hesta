@@ -36,6 +36,25 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 class AnomalyNotificationListenerTest {
 
+    @Test
+    @DisplayName("On/off fire & smoke detectors get plain-language text; ppm smoke keeps the numeric text")
+    void detectorAlarmsUsePlainLanguage() {
+        UUID id = UUID.randomUUID();
+        var fire = new AnomalyRaisedEvent(id, id, id, "Cảm biến lửa", AnomalyType.FIRE_DETECTED, SeverityLevel.CRITICAL,
+                "flame", "1.0", "< 1.0", false, OffsetDateTime.now());
+        var smokeFlag = new AnomalyRaisedEvent(id, id, id, "MQ-2", AnomalyType.SMOKE_DETECTED, SeverityLevel.CRITICAL,
+                "smoke_detected", "1.0", "< 1.0", false, OffsetDateTime.now());
+        var smokePpm = new AnomalyRaisedEvent(id, id, id, "MQ-2", AnomalyType.SMOKE_DETECTED, SeverityLevel.HIGH,
+                "smoke", "350 ppm", "< 300 ppm", false, OffsetDateTime.now());
+
+        assertThat(AnomalyNotificationListener.isDetectorAlarm(fire)).isTrue();
+        assertThat(AnomalyNotificationListener.isDetectorAlarm(smokeFlag)).isTrue();
+        assertThat(AnomalyNotificationListener.isDetectorAlarm(smokePpm)).isFalse();
+        assertThat(AnomalyNotificationListener.buildDetectorTitle(AnomalyType.FIRE_DETECTED, "Bếp")).isEqualTo("🔥 CHÁY tại Bếp!");
+        assertThat(AnomalyNotificationListener.buildDetectorMessage(AnomalyType.FIRE_DETECTED, "Cảm biến lửa", "Bếp"))
+                .startsWith("Cảm biến lửa ở Bếp vừa phát hiện lửa.").doesNotContain("1.0");
+    }
+
     @Mock
     private HomeMemberRepository homeMemberRepository;
 
