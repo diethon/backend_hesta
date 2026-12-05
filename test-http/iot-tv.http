@@ -15,8 +15,8 @@
 @baseUrl = http://localhost:8080
 @deviceId = a756e94a-f3e5-49a9-80fe-b517b9749a9c
 @acDeviceId = 05d8a4fd-d7f1-4c62-a70e-a4213552b054
-@nodeId = 32442d7f-dfcf-4b2f-a380-adba32876cec
-#@token = 
+@nodeId = f21f443f-202c-4dc3-b5f7-a6fa70dd1743
+#@token =
 
 ### ====================================================================
 ### 0. (Optional) Login to obtain JWT Bearer token if authentication is enabled
@@ -182,6 +182,7 @@ Authorization: Bearer {{token}}
 ### 12.1 D-Pad UP
 POST {{baseUrl}}/api/v1/devices/{{deviceId}}/command
 Content-Type: application/json
+Authorization: Bearer {{token}}
 
 {
   "action": "UP",
@@ -191,7 +192,7 @@ Content-Type: application/json
 ### 12.2 D-Pad DOWN
 POST {{baseUrl}}/api/v1/devices/{{deviceId}}/command
 Content-Type: application/json
-
+Authorization: Bearer {{token}}
 {
   "action": "DOWN",
   "nodeId": "{{nodeId}}"
