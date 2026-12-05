@@ -56,6 +56,55 @@ class WakeWordConfig:
 
 
 @dataclass
+class WakeVerifyConfig:
+    """Lớp 2 xác thực wake (map từ voice_config.yaml mục 'wake_word.verify').
+
+    Lớp 1 (MFCC+DTW) chỉ so hình dáng phổ nên câu nói chuyện thường trùng nhịp/nguyên âm
+    vẫn qua ngưỡng. Khi lớp 1 kích hoạt, chạy STT lệnh (Zipformer VI, đã nạp sẵn) trên đoạn
+    đó và chỉ wake khi văn bản bắt đầu bằng "Hesta". Biến thể dưới đây là cách Zipformer VI
+    đọc giọng gọi "Hesta ơi" (đã bỏ dấu, viết liền): "hét ta", "hec ta", "he ta", "hết ta", "hectai".
+    """
+    enabled: bool = True
+    variants: tuple[str, ...] = (
+        "hesta", "hetta", "hecta", "heta", "hectai", "hetai", "hestai", "hexta", "hetsta",
+        "hecxta", "hesda", "hectoi", "hettoi",
+    )
+    extra_variants: tuple[str, ...] = ()   # thêm từ yaml (không ghi đè danh sách mặc định)
+    # Âm 1 = h + e + (t|c|ch|s|k|p)? ; âm 2 = (t|th|st) + (a|ai). Chặt hơn mẫu của Whisper
+    # (bỏ "ha…", "b…", "…ao/oi/am") để câu thường như "hẹn bà", "hát ta" không lọt.
+    phonetic_patterns: tuple[tuple[str, str], ...] = (
+        (r"^he(t|c|ch|s|k|p)?$", r"^(t|th|st)(a|ai)$"),
+    )
+    min_score: float = 85.0
+    max_start_token: int = 2         # cho phép từ đệm trước: "à, Hesta ơi", "ê Hesta"
+    # AudioGate chỉ giữ preroll ~240ms trước khi vượt RMS → âm "He" (nhỏ, hơi) bị cắt, Zipformer
+    # chỉ nghe "ta ơi" → "tới"/"ơi" (đo 2026-12-05 trên mic laptop). Lớp 2 lấy thêm N ms audio
+    # ngay trước đoạn từ bộ đệm vòng để STT nghe đủ "Hesta". DTW (lớp 1) không đổi.
+    context_ms: int = 600
+    # Zipformer hay thêm/bịa 1–2 từ trước ("một héc ta", "…nhé. Hesta ơi") → bỏ tối đa N từ đầu
+    # khi tìm "Hesta".
+    skip_tokens: int = 2
+    # Zipformer đọc "Hesta ơi" nói nhanh thành "ơi"/"tới"/"hết rồi" (đo trên 10 mẫu giọng Đức
+    # 2026-12-05: 4/10 khớp với pad 250/500). Lớp 2 dùng pad riêng dài hơn (cùng model trong RAM)
+    # và nếu cả đoạn không khớp thì thử lại phần đầu (head_ratio) — chỉ còn "Hes-ta", Zipformer
+    # đọc ra "héc ta" → 9/10 khớp trên cùng 10 mẫu. head_ratio 0 = tắt lần thử 2.
+    pad_head_ms: int = 500
+    pad_tail_ms: int = 1000
+    head_ratio: float = 0.65
+
+
+def build_verify_matcher(cfg: WakeVerifyConfig) -> WakeWordMatcher:
+    return WakeWordMatcher(WakeWordConfig(
+        keyword="hesta",
+        variants=tuple(cfg.variants) + tuple(cfg.extra_variants),
+        min_score=cfg.min_score,
+        phonetic_patterns=tuple(tuple(p) for p in cfg.phonetic_patterns),
+        phonetic_score=max(cfg.min_score, 85.0),
+        max_start_token=cfg.max_start_token,
+    ))
+
+
+@dataclass
 class WakeMatch:
     score: float
     matched_text: str                 # phần văn bản gốc được coi là wake word
