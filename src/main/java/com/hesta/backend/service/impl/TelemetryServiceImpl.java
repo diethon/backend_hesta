@@ -146,6 +146,8 @@ public class TelemetryServiceImpl implements TelemetryService {
             return;
         }
 
+        normalizeSmokeFlag(payload);
+
         // 1. Resolve Device
         Optional<Device> deviceOpt = resolveDevice(topic, payload);
         if (deviceOpt.isEmpty()) {
@@ -229,6 +231,22 @@ public class TelemetryServiceImpl implements TelemetryService {
                         recordedAt
                 ));
             }
+        }
+    }
+
+    /**
+     * A digital MQ-2 (DO pin) reports smoke as 0/1, which would read as 0-1 ppm and never cross
+     * the ppm threshold. shortcut: exact 0/1 is taken as a flag, since an analog ppm reading is
+     * never exactly that; switch to a per-device "digital" setting if analog sensors start sending integers.
+     */
+    static void normalizeSmokeFlag(TelemetryPayload payload) {
+        if (payload.getMetricType() == null || payload.getValue() == null) return;
+        String m = payload.getMetricType().trim().toLowerCase();
+        if (!m.equals("smoke") && !m.equals("smoke_sensor")) return;
+        BigDecimal v = payload.getValue();
+        if (v.compareTo(BigDecimal.ZERO) == 0 || v.compareTo(BigDecimal.ONE) == 0) {
+            payload.setMetricType("smoke_detected");
+            payload.setUnit("");
         }
     }
 

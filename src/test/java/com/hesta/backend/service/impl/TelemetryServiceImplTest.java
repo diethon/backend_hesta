@@ -33,6 +33,17 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 class TelemetryServiceImplTest {
 
+    @Test
+    void digitalSmokeZeroOrOneBecomesDetectorFlag_ppmStaysSmoke() {
+        TelemetryPayload one = new TelemetryPayload("n", "d", "smoke", BigDecimal.ONE, "ppm");
+        TelemetryServiceImpl.normalizeSmokeFlag(one);
+        assertEquals("smoke_detected", one.getMetricType());
+
+        TelemetryPayload ppm = new TelemetryPayload("n", "d", "smoke", new BigDecimal("350"), "ppm");
+        TelemetryServiceImpl.normalizeSmokeFlag(ppm);
+        assertEquals("smoke", ppm.getMetricType());
+    }
+
     @Mock
     private DeviceRepository deviceRepository;
 
