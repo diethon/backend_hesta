@@ -242,8 +242,8 @@ class SpeechToText:
         if peak < 1e-4:
             return STTResult(text="", language=self.config.language, confidence=0.0, duration_ms=0.0)
 
-        # Khuếch đại nhẹ giọng nói nhỏ (chỉ khi vượt sàn nhiễu 0.02 để không phóng đại tiếng ồn im lặng)
-        if self.config.normalize_peak and 0.02 <= peak < self.config.normalize_peak:
+        # Khuếch đại nhẹ giọng nói nhỏ (chỉ khi vượt sàn nhiễu 0.01 để bắt tốt giọng nói cách ~1m)
+        if self.config.normalize_peak and 0.01 <= peak < self.config.normalize_peak:
             samples = np.clip(samples * (self.config.normalize_peak / peak), -1.0, 1.0)
 
         # Đệm im lặng đầu/cuối để RNNT không nuốt âm tiết biên
