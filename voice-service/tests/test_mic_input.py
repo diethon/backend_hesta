@@ -131,18 +131,6 @@ def test_micstream_muted_drops_audio_and_flushes():
     assert mic.read(timeout=0) is None  # đã flush
 
 
-def test_micstream_muted_override_zero_unmutes_immediately():
-    mic = _stream()
-    mic.config.post_playback_mute_ms = 300
-    raw = _tone(48000, 440, 0.08).reshape(-1, 1)
-    with mic.muted(post_mute_ms=0):
-        assert mic.is_muted
-        mic._callback(raw, len(raw), None, None)
-    assert not mic.is_muted
-    mic._callback(raw, len(raw), None, None)
-    assert mic.read(timeout=0) is not None
-
-
 def test_micstream_queue_full_drops_oldest():
     mic = _stream()
     mic.config.queue_max_chunks = 2

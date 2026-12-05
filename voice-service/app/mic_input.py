@@ -227,9 +227,8 @@ class MicStream:
         return self._mute_depth > 0 or time.monotonic() < self._mute_until
 
     @contextmanager
-    def muted(self, post_mute_ms: int | None = None) -> Iterator[None]:
-        """Bỏ audio trong lúc loa phát và thêm post_mute_ms sau đó (mặc định dùng config)."""
-        extra_ms = self.config.post_playback_mute_ms if post_mute_ms is None else max(0, int(post_mute_ms))
+    def muted(self) -> Iterator[None]:
+        """Bỏ audio trong lúc loa phát và thêm post_playback_mute_ms sau đó."""
         with self._lock:
             self._mute_depth += 1
         try:
@@ -238,7 +237,7 @@ class MicStream:
             with self._lock:
                 self._mute_depth -= 1
                 if self._mute_depth == 0:
-                    self._mute_until = (time.monotonic() + extra_ms / 1000) if extra_ms > 0 else 0.0
+                    self._mute_until = time.monotonic() + self.config.post_playback_mute_ms / 1000
             self.flush()
 
     def flush(self) -> None:
