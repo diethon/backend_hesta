@@ -60,7 +60,14 @@ jobs:
           for i in $(seq 1 30); do
             code=$(curl -s -o /dev/null -w '%{http_code}' https://api.hesta.homes/api/v1/auth/login -X POST -H 'Content-Type: application/json' -d '{}') || true
             echo "attempt $i: $code"
-            case "$code" in 2*|4*) exit 0;; esac
+            case "$code" in 2*|4*) break;; esac
+            [ "$i" = 30 ] && exit 1
             sleep 10
+          done
+          # The ML service is only bound to the VPS loopback; its /health also checks DATABASE_URL.
+          for i in $(seq 1 12); do
+            if ssh "${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}" 'curl -fsS -m 5 http://127.0.0.1:8000/health'; then exit 0; fi
+            echo "recommendation attempt $i failed"
+            sleep 5
           done
           exit 1
