@@ -444,6 +444,8 @@ public class DeviceServiceImpl implements DeviceService {
                     if (!merged.containsKey("motion") || isNewer) merged.put("motion", detected);
                 } else if ("smoke".equals(metricLower) || "smoke_sensor".equals(metricLower)) {
                     if (!merged.containsKey("smoke") || isNewer) merged.put("smoke", numVal);
+                } else if ("smoke_detected".equals(metricLower)) {
+                    if (!merged.containsKey("smoke") || isNewer) merged.put("smoke", numVal.doubleValue() > 0);
                 } else if ("gas".equals(metricLower) || "gas_ppm".equals(metricLower)) {
                     if (!merged.containsKey("gas") || isNewer) merged.put("gas", numVal);
                     if (!merged.containsKey("gas_ppm") || isNewer) merged.put("gas_ppm", numVal);

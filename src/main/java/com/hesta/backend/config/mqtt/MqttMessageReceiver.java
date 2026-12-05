@@ -151,6 +151,7 @@ public class MqttMessageReceiver {
             else if (topic.endsWith("/state")) {
 
                 handleDeviceState(topic, payload);
+                extractAndProcessSafetyMetricsFromFlatMap(topic, payload, true);
                 processSensorAutomation(topic, payload);
 
             }
@@ -387,12 +388,24 @@ public class MqttMessageReceiver {
     }
 
     private void extractAndProcessSafetyMetricsFromFlatMap(String topic, String payload) {
+        extractAndProcessSafetyMetricsFromFlatMap(topic, payload, false);
+    }
+
+    /** {@code alarmsOnly}: /state payloads may come from actuators, so only smoke/flame/gas are taken there. */
+    @SuppressWarnings("unchecked")
+    private void extractAndProcessSafetyMetricsFromFlatMap(String topic, String payload, boolean alarmsOnly) {
         try {
-            Map<String, Object> map = objectMapper.readValue(payload, new TypeReference<Map<String, Object>>() {});
-            if (map == null || map.isEmpty()) return;
+            Map<String, Object> raw = objectMapper.readValue(payload, new TypeReference<Map<String, Object>>() {});
+            if (raw == null || raw.isEmpty()) return;
             // Actuators (e.g. AC) report a "temperature" setpoint, not a measured value.
-            Object deviceType = map.get("deviceType");
+            Object deviceType = raw.get("deviceType");
             if (deviceType != null && !deviceType.toString().toUpperCase().contains("SENSOR")) return;
+
+            // Firmware sends either a flat map or {"state": {...}}.
+            Map<String, Object> map = new HashMap<>(raw);
+            if (raw.get("state") instanceof Map<?, ?> state) {
+                map.putAll((Map<String, Object>) state);
+            }
 
             String nodeCode = extractNodeCodeFromTopic(topic);
             String deviceIdStr = map.containsKey("deviceId") && map.get("deviceId") != null
@@ -400,7 +413,20 @@ public class MqttMessageReceiver {
                     : extractDeviceIdFromTopic(topic);
 
             extractSingleSafetyMetric(topic, nodeCode, deviceIdStr, map, "gas_ppm", "ppm");
-            extractSingleSafetyMetric(topic, nodeCode, deviceIdStr, map, "smoke", "ppm");
+            Object smoke = map.get("smoke");
+            if (smoke instanceof Boolean || (smoke instanceof String s && !s.trim().matches("-?\\d+(\\.\\d+)?"))) {
+                // Digital MQ-2 output (true / "DETECTED"): a detection flag, not a ppm value.
+                processDetectorFlag(topic, nodeCode, deviceIdStr, "smoke_detected", map.get("smoke"));
+            } else {
+                extractSingleSafetyMetric(topic, nodeCode, deviceIdStr, map, "smoke", "ppm");
+            }
+            for (String key : List.of("flame", "fire", "flameDetected", "FLAME_SENSOR")) {
+                if (map.get(key) != null) {
+                    processDetectorFlag(topic, nodeCode, deviceIdStr, "flame", map.get(key));
+                    break;
+                }
+            }
+            if (alarmsOnly) return;
             extractSingleSafetyMetric(topic, nodeCode, deviceIdStr, map, "temperature", "°C");
             if (!map.containsKey("temperature")) {
                 extractSingleSafetyMetric(topic, nodeCode, deviceIdStr, map, "temp", "°C");
@@ -427,6 +453,11 @@ public class MqttMessageReceiver {
         } catch (Exception ex) {
             log.warn("Could not parse safety metric [{}] value [{}] from flat map: {}", metricKey, valObj, ex.getMessage());
         }
+    }
+
+    private void processDetectorFlag(String topic, String nodeCode, String deviceIdStr, String metric, Object flag) {
+        java.math.BigDecimal val = isMotionDetected(flag) ? java.math.BigDecimal.ONE : java.math.BigDecimal.ZERO;
+        telemetryService.processTelemetry(topic, new TelemetryPayload(nodeCode, deviceIdStr, metric, val, ""));
     }
 
     private void processSensorAutomation(String topic, String payload) {

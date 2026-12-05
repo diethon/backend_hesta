@@ -114,6 +114,7 @@ public class AnomalyNotificationListener {
         return switch (type) {
             case GAS_LEAKAGE -> escalationPrefix + "Cảnh báo rò rỉ khí Gas!";
             case SMOKE_DETECTED -> escalationPrefix + "Cảnh báo phát hiện khói!";
+            case FIRE_DETECTED -> escalationPrefix + "Cảnh báo phát hiện lửa!";
             case HIGH_TEMPERATURE -> escalationPrefix + (severity == SeverityLevel.CRITICAL ? "Cảnh báo nhiệt độ cực hạn!" : "Cảnh báo nhiệt độ cao!");
             case SENSOR_OFFLINE -> "Cảnh báo cảm biến mất kết nối!";
         };
