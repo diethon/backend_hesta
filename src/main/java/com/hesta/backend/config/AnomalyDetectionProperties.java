@@ -38,6 +38,9 @@ public class AnomalyDetectionProperties {
             "ENVIRONMENT_SENSOR"
     );
 
+    /** Actuator runtime limits by device type: staying ON longer raises DEVICE_RUNTIME_EXCEEDED. */
+    private Map<String, Duration> maxOnDuration = new HashMap<>(Map.of("WATER_PUMP", Duration.ofMinutes(30)));
+
     public AnomalyDetectionProperties() {
         initDefaultMetrics();
     }
