@@ -520,3 +520,101 @@ def test_verify_stt_shares_loaded_zipformer_with_longer_pad():
     assert v._sherpa is sentinel and v is not cmd
     assert (v.config.pad_head_ms, v.config.pad_tail_ms) == (500, 1000)
     assert r._verify_stt() is v                     # tạo 1 lần
+
+
+# --------------------------------------------------------------------------- #
+# Xác thực giọng người nói (speaker verification) trong vòng edge
+# --------------------------------------------------------------------------- #
+
+class FakeSpeaker:
+    """Trả lời theo kịch bản: lần lượt các giá trị accepted của từng lần verify()."""
+
+    def __init__(self, answers, enrolled=True):
+        from app.speaker_verify import SpeakerVerifyConfig
+        self.config = SpeakerVerifyConfig(enabled=True)
+        self.answers = list(answers)
+        self.enrolled = enrolled
+        self.calls = []
+
+    def has_speakers(self):
+        return self.enrolled
+
+    def verify(self, audio, threshold=None):
+        from app.speaker_verify import VerifyResult
+        self.calls.append((len(audio), threshold))
+        ok = self.answers.pop(0) if self.answers else True
+        return VerifyResult(ok, "Đức" if ok else None, 0.8 if ok else 0.2)
+
+
+def test_speaker_owner_wake_and_command_pass():
+    mic = FakeMic(_speech(0.7), _silence(0.6), _speech(1.2), _silence(0.6))
+    r = _template_runner(mic, ["hét ta ơi", "bật đèn phòng khách"], FakeTemplate())
+    r.speaker = FakeSpeaker([True, True])
+    r.step_idle()
+    assert r.client.sent == ["bật đèn phòng khách"]
+    # wake dùng ngưỡng nới, lệnh dùng ngưỡng chính trên (wake + lệnh) ghép lại
+    (wake_len, wake_thr), (cmd_len, cmd_thr) = r.speaker.calls
+    assert wake_thr == r.speaker.config.wake_threshold and cmd_thr is None
+    assert cmd_len > wake_len
+
+
+def test_speaker_stranger_wake_is_silently_ignored():
+    mic = FakeMic(_speech(0.7), _silence(0.6), _speech(1.2), _silence(0.6))
+    r = _template_runner(mic, ["hét ta ơi", "bật đèn phòng khách"], FakeTemplate())
+    r.speaker = FakeSpeaker([False])
+    r.step_idle()
+    assert r.client.sent == [] and r.player.played == []
+    assert r.speaker_stats["wake_rejected"] == 1
+
+
+def test_speaker_stranger_command_rejected_with_message():
+    mic = FakeMic(_speech(0.7), _silence(0.6), _speech(1.2), _silence(0.6))
+    r = _template_runner(mic, ["hét ta ơi", "mở cửa cuốn"], FakeTemplate())
+    r.speaker = FakeSpeaker([True, False])
+    r.step_idle()
+    assert r.client.sent == []                       # lệnh không tới server
+    assert r.player.played == [b"READY", b"READY"]   # "Dạ" rồi câu từ chối (FakeClient.tts)
+    assert r.speaker_stats["cmd_rejected"] == 1
+
+
+def test_speaker_one_shot_checks_whole_segment_once():
+    mic = FakeMic(_speech(2.0), _silence(0.6))
+    r = _template_runner(mic, ["hec ta bật đèn phòng khách"], FakeTemplate(end_s=0.5))
+    r.speaker = FakeSpeaker([True, True])
+    r.step_idle()
+    assert r.client.sent == ["bật đèn phòng khách"]
+    assert r.speaker.calls[0][0] == r.speaker.calls[1][0]   # không ghép trùng phần wake
+
+
+def test_speaker_no_enrollment_allows_by_default():
+    mic = FakeMic(_speech(0.7), _silence(0.6), _speech(1.2), _silence(0.6))
+    r = _template_runner(mic, ["hét ta ơi", "bật đèn phòng khách"], FakeTemplate())
+    r.speaker = FakeSpeaker([], enrolled=False)
+    r.step_idle()
+    assert r.client.sent == ["bật đèn phòng khách"] and r.speaker.calls == []
+
+
+def test_speaker_no_enrollment_blocks_when_configured():
+    mic = FakeMic(_speech(0.7), _silence(0.6), _speech(1.2), _silence(0.6))
+    r = _template_runner(mic, ["hét ta ơi", "bật đèn phòng khách"], FakeTemplate())
+    r.speaker = FakeSpeaker([], enrolled=False)
+    r.speaker.config.allow_when_no_enrollment = False
+    r.step_idle()
+    assert r.client.sent == []
+
+
+def test_build_configs_speaker_defaults_off_and_paths_absolute():
+    cfgs = build_configs({})
+    sp = cfgs["speaker"]
+    assert sp.enabled is False
+    assert Path(sp.model).is_absolute() and Path(sp.store_path).is_absolute()
+
+
+def test_speaker_trust_verified_wake_skips_command_check():
+    mic = FakeMic(_speech(0.7), _silence(0.6), _speech(1.2), _silence(0.6))
+    r = _template_runner(mic, ["hét ta ơi", "lạnh quá"], FakeTemplate())
+    r.speaker = FakeSpeaker([True, False])          # lệnh (giọng dẹo) sẽ trượt nếu kiểm tra lại
+    r.speaker.config.trust_verified_wake = True
+    r.step_idle()
+    assert r.client.sent == ["lạnh quá"]
+    assert len(r.speaker.calls) == 1                 # chỉ kiểm tra câu gọi

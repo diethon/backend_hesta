@@ -1920,6 +1920,12 @@ class IntentMapper:
             )
         )
         room, remaining = self.extract_room(text_norm_nums, custom_rooms=custom_rooms)
+        if room is None and stripped_lead != re.sub(r"\s+", " ", text).strip():
+            # Tên phòng nằm trong lời dẫn đã gọt ("phòng khách hơi tối, bật đèn lên") → vẫn giữ phòng
+            lead_part = re.sub(r"\s+", " ", text).strip()[: -len(stripped_lead)] if stripped_lead else ""
+            lead_room, _ = self.extract_room(lead_part, custom_rooms=custom_rooms) if lead_part else (None, "")
+            if lead_room:
+                room = lead_room
 
         if not remaining:
             return None
