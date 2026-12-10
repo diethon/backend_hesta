@@ -35,7 +35,15 @@ Truy cập VPS: `ssh hesta` (hoặc `ssh root@103.77.209.19`), thư mục làm v
   ```
 - **SSL Certificate:** Certbot tự động gia hạn (kiểm tra thử với `certbot renew --dry-run`).
 
-## 4. Rollback
+## 4. Camera phát hiện té ngã
+
+- Trên Orange Pi, thiết lập tunnel camera riêng từ `127.0.0.1:5000` đến `127.0.0.1:18003` trên VPS. Tunnel voice tiếp tục dùng cổng `18001`.
+- Trên VPS, đặt `HESTA_FALL_CAMERA_HOME_ID` trong `/opt/hesta/.env` bằng UUID nhà sở hữu camera. Khi để trống, backend từ chối quyền truy cập camera từ xa.
+- Chạy `vps_camera_relay.py` trên VPS với cổng `18002` chỉ bind loopback. Nếu Edge AI cấu hình `HESTA_EDGE_API_KEY`, truyền cùng giá trị vào môi trường relay để các thao tác xác nhận và mô phỏng sự kiện hoạt động.
+- Cập nhật virtual host HTTPS của API và voice theo hai file Nginx trong thư mục này. Khai báo `map` của camera trong ngữ cảnh `http` đúng một lần. Kiểm tra `nginx -t` trước khi reload. Đường dẫn camera mới nằm dưới `/api/v1/homes/{homeId}/fall-camera/`. Các bản web và app còn gọi `/cam` hoặc `/camera` trên host voice cần được cập nhật.
+- Xác nhận camera và voice hoạt động sau khi chuyển tuyến. Kiểm tra thành viên xem được camera, tài khoản ngoài nhà nhận `403`, đường dẫn camera cũ nhận `404`, và voice vẫn xử lý lệnh.
+
+## 5. Rollback
 Khi cần khôi phục phiên bản cũ, vào tab **Actions** trên GitHub:
 1. Chọn workflow run thành công gần nhất trên nhánh `main`.
 2. Bấm **Re-run all jobs** để kích hoạt deploy lại bản phát hành ổn định đó.
