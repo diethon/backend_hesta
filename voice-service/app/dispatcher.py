@@ -58,8 +58,9 @@ class DispatchBatchResult:
     def all_success(self) -> bool:
         return self.failed_count == 0 and self.successful_count > 0
 
-    def summary_message(self, action: str, device_type: str, room: str | None = None, parameters: dict[str, Any] | None = None, pattern: str = "", hint: str = "") -> str:
+    def summary_message(self, action: str, device_type: str, room: str | None = None, parameters: dict[str, Any] | None = None, pattern: str = "", hint: str = "", name_override: str = "") -> str:
         """Tạo thông báo xác nhận cho người dùng.
+        name_override: người dùng gọi thiết bị bằng tên riêng (VD: LED tên "quạt") → nói tên đó, không nói loại.
         VD: 'Đã bật 2 đèn phòng khách' hoặc 'Đã chỉnh nhiệt độ điều hòa phòng ngủ về 26 độ'
         """
         action_vi = {
@@ -149,6 +150,10 @@ class DispatchBatchResult:
                 "all": "thiết bị",
             }.get(device_type, device_type)
 
+        if name_override:
+            type_vi = name_override[:1].lower() + name_override[1:]
+            if room and room.lower() in name_override.lower():
+                room = None   # "Quạt phòng khách" đã có tên phòng
         is_all_cmd = (
             device_type == "all"
             or any(w in pattern_lower for w in ["tất cả", "tat ca", "toàn bộ", "toan bo", "hết", "het", "cả nhà", "ca nha"])

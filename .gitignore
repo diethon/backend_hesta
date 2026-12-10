@@ -86,3 +86,5 @@ voice-service/recordings/
 voice-service/models/kws/
 voice-service/wake_templates/
 voice-service/models/stt/
+voice-service/models/speaker/
+voice-service/data/voiceprints.json

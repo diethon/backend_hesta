@@ -361,6 +361,13 @@ def combine_command_messages(messages: list[tuple[bool, str]]) -> str:
 
     else:
         # Tất cả đều thất bại
+        offline_sfx = " hiện đang ngoại tuyến hoặc chưa kết nối"
+        if all(m.endswith(offline_sfx) for m in fail_msgs):
+            # "Đèn Phòng khách và quạt hiện đang ngoại tuyến hoặc chưa kết nối."
+            subjects = [m[: -len(offline_sfx)] for m in fail_msgs]
+            subjects = [s if i == 0 else s[:1].lower() + s[1:] for i, s in enumerate(subjects)]
+            joined = subjects[0] if len(subjects) == 1 else f"{', '.join(subjects[:-1])} và {subjects[-1]}"
+            return f"{joined}{offline_sfx}."
         if len(fail_msgs) == 2:
             return f"{fail_msgs[0]} và {fail_msgs[1].lower()}."
         return f"{', '.join(fail_msgs)}."
