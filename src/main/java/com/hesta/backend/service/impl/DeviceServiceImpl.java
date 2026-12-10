@@ -14,7 +14,6 @@ import com.hesta.backend.energy.EnergyPowerCalculator;
 import com.hesta.backend.entity.Device;
 
 import com.hesta.backend.entity.Room;
-import com.hesta.backend.entity.UserFavoriteDevice;
 
 import com.hesta.backend.repository.DeviceRepository;
 
@@ -115,7 +114,6 @@ public class DeviceServiceImpl implements DeviceService {
     private final TwinSnapshotMapper twinSnapshotMapper;
     private final com.hesta.backend.service.automation.DeviceReferenceCleaner deviceReferenceCleaner;
     private final com.hesta.backend.repository.UserFavoriteDeviceRepository userFavoriteDeviceRepository;
-    private final com.hesta.backend.repository.UserRepository userRepository;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
 
     private com.hesta.backend.service.ManualOverrideService manualOverrideService;
@@ -213,7 +211,7 @@ public class DeviceServiceImpl implements DeviceService {
                     new TypeReference<List<DeviceResponse>>() {}
             );
             if (cached.isPresent()) {
-                return cached.get();
+                return withUserFavorites(userId, cached.get());
             }
         }
 
@@ -251,8 +249,6 @@ public class DeviceServiceImpl implements DeviceService {
                 ? manualOverrideService.getOverridesUntil(deviceIds)
 
                 : Collections.emptyMap();
-        Set<UUID> favorites = favoriteDeviceIds(userId);
-
         List<DeviceResponse> responses = visibleDevices.stream().map(device -> {
             DeviceResponse res = DeviceResponse.fromEntity(device);
 
@@ -265,7 +261,6 @@ public class DeviceServiceImpl implements DeviceService {
                 res.setManualOverrideActive(until != null);
                 AccessLevel level = (ctx != null) ? homeAuthorizationService.effectiveLevel(ctx, device) : null;
                 res.setAccessLevel(level != null ? level : AccessLevel.CONTROL);
-                res.setIsFavorite(favorites.contains(device.getId()));
             }
 
             return res;
@@ -276,7 +271,7 @@ public class DeviceServiceImpl implements DeviceService {
         if (cacheService != null && cacheService.isReadThroughCacheEnabled()) {
             cacheService.put(HOME_DEVICES_NAMESPACE, cacheKey, responses, HOME_DEVICES_CACHE_TTL);
         }
-        return responses;
+        return withUserFavorites(userId, responses);
 
     }
 
@@ -385,6 +380,17 @@ public class DeviceServiceImpl implements DeviceService {
         }
         Set<UUID> ids = userFavoriteDeviceRepository.findDeviceIdsByUserId(userId);
         return ids != null ? ids : Collections.emptySet();
+    }
+
+    private List<DeviceResponse> withUserFavorites(UUID userId, List<DeviceResponse> responses) {
+        if (responses.isEmpty()) {
+            return responses;
+        }
+        Set<UUID> favorites = favoriteDeviceIds(userId);
+        // The in-memory cache retains these DTO instances and can share them across users.
+        return responses.stream()
+                .map(device -> device.toBuilder().isFavorite(favorites.contains(device.getId())).build())
+                .collect(Collectors.toList());
     }
 
     private void hydrateLatestSensorReadings(List<DeviceResponse> responses) {
@@ -827,13 +833,9 @@ public class DeviceServiceImpl implements DeviceService {
         checkHomeAccess(userId, getHomeId(device));
         homeAuthorizationService.requireDeviceAccess(userId, deviceId, AccessLevel.VIEW);
 
-        boolean current = userFavoriteDeviceRepository.existsByUserIdAndDeviceId(userId, deviceId);
-        if (favorite && !current) {
-            userFavoriteDeviceRepository.save(UserFavoriteDevice.builder()
-                    .user(userRepository.getReferenceById(userId))
-                    .device(device)
-                    .build());
-        } else if (!favorite && current) {
+        if (favorite) {
+            userFavoriteDeviceRepository.insertIfAbsent(UUID.randomUUID(), userId, deviceId);
+        } else {
             userFavoriteDeviceRepository.deleteByUserIdAndDeviceId(userId, deviceId);
         }
 

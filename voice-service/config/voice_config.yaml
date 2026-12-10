@@ -32,6 +32,17 @@ wake_word:
   template:
     templates_dir: "wake_templates"   # ghi mẫu: python scripts/edge_mic_check.py --enroll 5 --label hesta
     threshold: 12.5          # khoảng cách DTW tối đa (đo thật 2026-12-01: wake 9.8–12.6, câu thường ≥14.3)
+  verify:                    # Lớp 2: DTW khớp → Zipformer VI (edge.command_stt, đã nạp sẵn) đọc đoạn đó,
+    enabled: true            # chỉ wake khi văn bản bắt đầu bằng "Hesta" → câu nói chuyện thường bị loại.
+    # Log "Bỏ wake giả ... nghe '...'" cho thấy câu bị loại; nếu đó là gọi thật thì thêm cách
+    # Zipformer đọc ra (bỏ dấu, viết liền, VD "hectoi") vào extra_variants. Danh sách mặc định ở
+    # WakeVerifyConfig (app/wake_word.py): hét ta, hec ta, he ta, hết ta, hectai, hectơi...
+    extra_variants: []
+    min_score: 85            # rapidfuzz ratio với "hesta" cho biến thể lạ
+    context_ms: 600          # lấy thêm audio ngay trước đoạn (gate chỉ giữ preroll 240ms)
+    pad_head_ms: 500         # pad riêng cho lớp 2 (cùng model Zipformer, không tốn thêm RAM)
+    pad_tail_ms: 1000
+    head_ratio: 0.65         # không khớp → thử lại 65% đầu đoạn ("Hes-ta" bỏ "ơi"); 0 = tắt
   keyword: "hesta"
   min_score: 80              # rapidfuzz ratio trên chuỗi bỏ dấu
   min_segment_s: 0.25
@@ -47,6 +58,8 @@ edge:
   listen_timeout_s: 5.0
   max_command_s: 10.0
   playback_tail_ms: 200      # tắt mic thêm sau khi phát (laptop 200; loa Bluetooth trên Pi nên 400)
+  lead_silence_ms: 0         # Pi + loa BT3401: 300 — chèn im lặng đầu câu khi loa đã im ≥ lead_silence_after_idle_s
+  lead_silence_after_idle_s: 3.0
   command_max_silence_ms: 600  # câu lệnh: ngắt sau 600ms im lặng (cân bằng phản hồi nhanh và tránh cắt câu)
   player_cmd: ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", "-i", "pipe:0"]
   nice: 10

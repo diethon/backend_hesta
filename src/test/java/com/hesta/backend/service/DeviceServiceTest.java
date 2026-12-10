@@ -10,6 +10,8 @@ import com.hesta.backend.repository.DeviceStateHistoryRepository;
 import com.hesta.backend.repository.RoomRepository;
 import com.hesta.backend.service.impl.DeviceServiceImpl;
 import com.hesta.backend.dto.request.DeviceUpdateRequest;
+import com.hesta.backend.cache.HestaCacheService;
+import com.hesta.backend.dto.response.DeviceResponse;
 import com.hesta.backend.entity.DeviceStateHistory;
 import com.hesta.backend.entity.User;
 import com.hesta.backend.exception.AppException;
@@ -19,15 +21,19 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -42,7 +48,6 @@ class DeviceServiceTest {
     @Mock RealtimeEventPublisher realtimeEventPublisher;
     @Mock com.hesta.backend.service.automation.DeviceReferenceCleaner deviceReferenceCleaner;
     @Mock com.hesta.backend.repository.UserFavoriteDeviceRepository userFavoriteDeviceRepository;
-    @Mock com.hesta.backend.repository.UserRepository userRepository;
     @InjectMocks DeviceServiceImpl service;
 
     @Test
@@ -194,6 +199,32 @@ class DeviceServiceTest {
         assertThat(result.get(0).getName()).isEqualTo("Living Room Lamp");
         assertThat(result.get(1).getName()).isEqualTo("Door Gate");
         verify(homeAuthorizationService).requireAccess(userId, homeId);
+    }
+
+    @Test
+    void getDevicesByHome_decoratesSharedCacheWithCurrentUserFavorites() {
+        ReflectionTestUtils.setField(service, "cacheService", HestaCacheService.inMemoryOnly());
+        UUID firstUserId = UUID.randomUUID();
+        UUID secondUserId = UUID.randomUUID();
+        UUID homeId = UUID.randomUUID();
+        UUID deviceId = UUID.randomUUID();
+        Home home = Home.builder().id(homeId).build();
+        Device device = Device.builder().id(deviceId).name("Lamp")
+                .deviceType("LIGHT").room(Room.builder().home(home).build()).build();
+
+        when(deviceRepository.findByHomeIdWithRoomAndNode(homeId)).thenReturn(List.of(device));
+        when(userFavoriteDeviceRepository.findDeviceIdsByUserId(firstUserId))
+                .thenReturn(Set.of(deviceId), Set.of());
+        when(userFavoriteDeviceRepository.findDeviceIdsByUserId(secondUserId)).thenReturn(Set.of());
+
+        DeviceResponse firstResponse = service.getDevicesByHome(firstUserId, homeId).get(0);
+        assertThat(firstResponse.getIsFavorite()).isTrue();
+
+        DeviceResponse secondResponse = service.getDevicesByHome(secondUserId, homeId).get(0);
+        assertThat(secondResponse.getIsFavorite()).isFalse();
+        assertThat(service.getDevicesByHome(firstUserId, homeId).get(0).getIsFavorite()).isFalse();
+        assertThat(firstResponse.getIsFavorite()).isTrue();
+        verify(deviceRepository, times(1)).findByHomeIdWithRoomAndNode(homeId);
     }
 
     @Test
@@ -381,18 +412,13 @@ class DeviceServiceTest {
         UUID homeId = UUID.randomUUID();
         UUID deviceId = UUID.randomUUID();
         Device device = favoriteTestDevice(deviceId, homeId);
-        User user = User.builder().id(userId).build();
         when(deviceRepository.findById(deviceId)).thenReturn(Optional.of(device));
-        when(userFavoriteDeviceRepository.existsByUserIdAndDeviceId(userId, deviceId)).thenReturn(false);
-        when(userRepository.getReferenceById(userId)).thenReturn(user);
+        when(userFavoriteDeviceRepository.insertIfAbsent(any(UUID.class), eq(userId), eq(deviceId))).thenReturn(1);
 
         var response = service.setDeviceFavorite(userId, deviceId, true);
 
         assertThat(response.getIsFavorite()).isTrue();
-        var captor = org.mockito.ArgumentCaptor.forClass(com.hesta.backend.entity.UserFavoriteDevice.class);
-        verify(userFavoriteDeviceRepository).save(captor.capture());
-        assertThat(captor.getValue().getUser()).isSameAs(user);
-        assertThat(captor.getValue().getDevice()).isSameAs(device);
+        verify(userFavoriteDeviceRepository).insertIfAbsent(any(UUID.class), eq(userId), eq(deviceId));
         verify(homeAuthorizationService).requireAccess(userId, homeId);
         verify(homeAuthorizationService).requireDeviceAccess(userId, deviceId, com.hesta.backend.enums.AccessLevel.VIEW);
     }
@@ -402,22 +428,19 @@ class DeviceServiceTest {
         UUID userId = UUID.randomUUID();
         UUID deviceId = UUID.randomUUID();
         when(deviceRepository.findById(deviceId)).thenReturn(Optional.of(favoriteTestDevice(deviceId, UUID.randomUUID())));
-        when(userFavoriteDeviceRepository.existsByUserIdAndDeviceId(userId, deviceId)).thenReturn(true);
-
         assertThat(service.setDeviceFavorite(userId, deviceId, false).getIsFavorite()).isFalse();
         verify(userFavoriteDeviceRepository).deleteByUserIdAndDeviceId(userId, deviceId);
-        verify(userFavoriteDeviceRepository, times(0)).save(org.mockito.ArgumentMatchers.any());
+        verify(userFavoriteDeviceRepository, times(0)).insertIfAbsent(any(UUID.class), eq(userId), eq(deviceId));
     }
 
     @Test
-    void setDeviceFavorite_unchangedValueSkipsWrite() {
+    void setDeviceFavorite_alreadyPinnedStillReturnsSuccess() {
         UUID userId = UUID.randomUUID();
         UUID deviceId = UUID.randomUUID();
         when(deviceRepository.findById(deviceId)).thenReturn(Optional.of(favoriteTestDevice(deviceId, UUID.randomUUID())));
-        when(userFavoriteDeviceRepository.existsByUserIdAndDeviceId(userId, deviceId)).thenReturn(true);
+        when(userFavoriteDeviceRepository.insertIfAbsent(any(UUID.class), eq(userId), eq(deviceId))).thenReturn(0);
 
         assertThat(service.setDeviceFavorite(userId, deviceId, true).getIsFavorite()).isTrue();
-        verify(userFavoriteDeviceRepository, times(0)).save(org.mockito.ArgumentMatchers.any());
         verify(userFavoriteDeviceRepository, times(0)).deleteByUserIdAndDeviceId(userId, deviceId);
     }
 
