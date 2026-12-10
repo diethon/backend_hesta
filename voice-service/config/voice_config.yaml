@@ -27,6 +27,20 @@ intent:
   min_confidence: 68.0
   context_ttl_seconds: 45
 # ---- Chế độ edge Orange Pi: python run.py --edge (không ảnh hưởng server.py) ----
+# Xác thực giọng: chỉ giọng đã đăng ký (scripts/voice_enroll.py --add <tên>) mới gọi được wake word
+# và ra lệnh. Ngưỡng chốt theo bộ thu bằng mic Pi (2026-12-11). Bật trên Pi sau khi đăng ký giọng.
+speaker_verify:
+  enabled: false
+  engine: "sherpa"
+  model: "models/speaker/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx"
+  store_path: "data/voiceprints.json"
+  threshold: 0.58            # lệnh (wake + câu lệnh ghép): mic Pi chủ nhà ≥0,63, người lạ ≤0,50
+  wake_threshold: 0.42       # "Hét ta ơi" ~1 s: mic Pi chủ nhà ≥0,47, người lạ ≤0,38
+  wake_print_threshold: 0.55   # mẫu "Hét ta ơi" riêng (voice_enroll.py --add TÊN --wake), so cả 0,6 s trước câu gọi: chủ nhà ≥0,65, người lạ ≤0,42
+  max_wake_clips: 80
+  trust_verified_wake: true   # câu gọi đã khớp giọng → không kiểm tra lại câu lệnh cùng lượt (giọng dẹo, câu ngắn hay bị chặn nhầm)
+  num_threads: 1
+  allow_when_no_enrollment: true
 wake_word:
   engine: "template"         # "template" = mẫu giọng MFCC+DTW (khuyên dùng) | "whisper" = Whisper tiny + so khớp chữ
   template:

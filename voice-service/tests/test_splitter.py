@@ -172,3 +172,12 @@ class TestSplitterTwoBedrooms:
         )
         assert parts == ["bật đèn phòng ngủ của con", "bật đèn phòng ngủ master"]
 
+
+def test_combine_all_offline_messages_into_one_sentence():
+    from app.splitter import combine_command_messages
+    msg = combine_command_messages([
+        (False, "Đèn Phòng khách hiện đang ngoại tuyến hoặc chưa kết nối."),
+        (False, "Quạt hiện đang ngoại tuyến hoặc chưa kết nối."),
+    ])
+    assert msg == "Đèn Phòng khách và quạt hiện đang ngoại tuyến hoặc chưa kết nối."
+

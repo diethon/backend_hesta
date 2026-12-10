@@ -34,6 +34,7 @@ import numpy as np
 
 from app.audio_gate import AudioGate, AudioGateConfig, compute_rms
 from app.mic_input import MicConfig, MicStream
+from app.speaker_verify import SpeakerVerifier, SpeakerVerifyConfig
 from app.stt import SpeechToText, STTConfig
 from app.wake_template import TemplateWakeConfig, TemplateWakeDetector, peak_rms, voiced_ms
 from app.wake_word import (
@@ -346,8 +347,14 @@ class EdgeRunner:
         gate_cfg: AudioGateConfig,
         template_detector: TemplateWakeDetector | None = None,
         verify_cfg: WakeVerifyConfig | None = None,
+        speaker: SpeakerVerifier | None = None,
     ):
         self.mic = mic
+        # Xác thực giọng chủ nhà: chỉ giọng đã đăng ký mới gọi được wake word và ra lệnh
+        self.speaker = speaker if (speaker is not None and speaker.config.enabled) else None
+        self._wake_audio: np.ndarray | None = None
+        self._wake_verified = False
+        self.speaker_stats = {"wake_rejected": 0, "cmd_rejected": 0, "accepted": 0}
         self.template = template_detector if (template_detector and template_detector.ready) else None
         self._last_wake = 0.0
         self.wake_stt = wake_stt
@@ -639,9 +646,72 @@ class EdgeRunner:
             return ""
         return text
 
-    def handle_command(self, text: str, t_speech_end: float | None = None, stt_ms: float = 0.0) -> dict | None:
-        """t_speech_end: perf_counter lúc người dùng nói xong (để log tổng thời gian phản hồi)."""
+    # ---- xác thực giọng người nói ----
+    def speaker_ok_wake(self, audio: np.ndarray, score_audio: np.ndarray | None = None) -> bool:
+        """Sau khi nhận ra wake word: giọng phải gần giọng đã đăng ký (ngưỡng nới vì câu ngắn).
+        Sai giọng → im lặng bỏ qua (TV, người lạ không làm hệ thống "thức dậy")."""
+        self._wake_audio = None
+        self._wake_verified = False
+        if self.speaker is None:
+            return True
+        if not self.speaker.has_speakers():
+            if self.speaker.config.allow_when_no_enrollment:
+                logger.warning("🔓 Xác thực giọng đang bật nhưng chưa ai đăng ký — tạm cho qua")
+                return True
+            return False
+        # score_audio: đoạn wake kèm ~0,6 s audio ngay trước (giống mẫu wake đăng ký từ log trên Pi)
+        sa = audio if score_audio is None else score_audio
+        if hasattr(self.speaker, "verify_wake"):
+            r = self.speaker.verify_wake(sa)
+        else:
+            r = self.speaker.verify(audio, threshold=self.speaker.config.wake_threshold)
+        if not r.accepted and r.reason.startswith("câu quá ngắn"):
+            self._wake_audio = np.asarray(audio)   # quá ngắn để kết luận → để câu lệnh quyết định
+            return True
+        logger.info("🔐 Giọng lúc wake: %s (điểm %.2f, %.0fms)", r.speaker or "KHÔNG KHỚP", r.score, r.ms)
+        if not r.accepted:
+            self.speaker_stats["wake_rejected"] += 1
+            return False
+        self._wake_audio = np.asarray(audio)
+        self._wake_verified = True
+        return True
+
+    def speaker_ok_command(self, audio: np.ndarray | None) -> bool:
+        """Trước khi gửi lệnh lên server: kiểm tra giọng trên (đoạn wake + câu lệnh)."""
+        if self.speaker is None or audio is None or not len(audio):
+            return True
+        if not self.speaker.has_speakers():
+            return self.speaker.config.allow_when_no_enrollment
+        if getattr(self, "_wake_verified", False) and getattr(self.speaker.config, "trust_verified_wake", False):
+            # Câu gọi vừa rồi đã khớp mẫu wake riêng → tin cả lượt lệnh (giọng nói lệnh hay đổi: dẹo, câu ngắn)
+            logger.info("🔐 Giọng ra lệnh: tin theo câu gọi đã xác thực")
+            self.speaker_stats["accepted"] += 1
+            return True
+        wake = self._wake_audio
+        # Lệnh liền câu ("Hét ta ơi bật đèn"): audio đã chứa sẵn phần wake → không ghép lại
+        contains_wake = wake is not None and (wake is audio or (len(wake) == len(audio)) or
+                                              np.shares_memory(wake, audio))
+        joined = np.asarray(audio) if wake is None or contains_wake else np.concatenate([wake, np.asarray(audio)])
+        r = self.speaker.verify(joined)
+        logger.info("🔐 Giọng ra lệnh: %s (điểm %.2f, %.0fms)", r.speaker or "KHÔNG KHỚP", r.score, r.ms)
+        if r.accepted:
+            self.speaker_stats["accepted"] += 1
+            return True
+        self.speaker_stats["cmd_rejected"] += 1
+        try:
+            self.play(self.client.tts(self.speaker.config.reject_text))
+        except Exception as e:
+            logger.debug("Không phát được câu từ chối: %s", e)
+        return False
+
+    def handle_command(self, text: str, t_speech_end: float | None = None, stt_ms: float = 0.0,
+                       audio: np.ndarray | None = None) -> dict | None:
+        """t_speech_end: perf_counter lúc người dùng nói xong (để log tổng thời gian phản hồi).
+        audio: đoạn âm thanh của lệnh — có thì kiểm tra giọng người nói trước khi gửi."""
         if not text.strip():
+            return None
+        if not self.speaker_ok_command(audio):
+            logger.info("⛔ Bỏ lệnh '%s': giọng không thuộc người đã đăng ký", text)
             return None
         logger.info("📝 Lệnh: '%s' → gửi %s", text, self.cfg.server_url)
         t0 = time.perf_counter()
@@ -704,7 +774,7 @@ class EdgeRunner:
                     if not text.strip() or _is_noise_only(text):
                         logger.info("Bỏ tiếng ồn/từ đệm khi chưa có lệnh ('%s') — tiếp tục chờ", text)
                         continue
-                    resp = self.handle_command(text, t_speech_end=t0, stt_ms=stt_ms)
+                    resp = self.handle_command(text, t_speech_end=t0, stt_ms=stt_ms, audio=audio)
                     self._save_command(audio, text, resp, stt_ms)
                     if not resp or not resp.get("needsFollowUp"):
                         return
@@ -732,7 +802,7 @@ class EdgeRunner:
                 logger.info("Bỏ tiếng ồn/từ đệm khi chưa có lệnh ('%s') — tiếp tục chờ", text)
                 self._save_command(audio, text, None, stt_ms)
                 continue
-            resp = self.handle_command(text, t_speech_end=t0, stt_ms=stt_ms)
+            resp = self.handle_command(text, t_speech_end=t0, stt_ms=stt_ms, audio=audio)
             self._save_command(audio, text, resp, stt_ms)
             if not resp or not resp.get("needsFollowUp"):
                 return
@@ -752,11 +822,16 @@ class EdgeRunner:
         ok, remainder = self.verify_wake(audio, match.score, self._last_context)
         if not ok:
             return False
+        ctx = self._last_context
+        with_ctx = np.concatenate([np.asarray(ctx, dtype=np.int16), audio]) if ctx is not None and len(ctx) else None
+        if not self.speaker_ok_wake(audio, score_audio=with_ctx):
+            logger.info("⛔ Wake bị bỏ qua: giọng không thuộc người đã đăng ký")
+            return False
         self._last_wake = now
         if remainder is not None:
             # Lớp 2 đã có văn bản cả đoạn → lệnh liền câu dùng luôn, không chạy STT lần 2
             if len(remainder.split()) >= 2 and not _is_noise_only(remainder):
-                resp = self.handle_command(remainder)
+                resp = self.handle_command(remainder, audio=audio)
                 self._save_command(audio, remainder, resp, 0.0)
                 if resp and resp.get("needsFollowUp"):
                     self.listen_and_handle()
@@ -771,7 +846,7 @@ class EdgeRunner:
             text = self.transcribe_command(rest)
             stt_ms = (time.perf_counter() - t0) * 1000
             if len(text.split()) >= 2:
-                resp = self.handle_command(text, t_speech_end=t0, stt_ms=stt_ms)
+                resp = self.handle_command(text, t_speech_end=t0, stt_ms=stt_ms, audio=rest)
                 self._save_command(rest, text, resp, stt_ms)
                 if resp and resp.get("needsFollowUp"):
                     self.listen_and_handle()
@@ -792,6 +867,9 @@ class EdgeRunner:
             match = self.spotter.check(audio)
         if match is None:
             return
+        if not self.speaker_ok_wake(audio):
+            logger.info("⛔ Wake bị bỏ qua: giọng không thuộc người đã đăng ký")
+            return
 
         seg_s = len(audio) / self.gate_cfg.sample_rate
         # >= 2 từ sau wake word mới coi là lệnh liền câu (tránh gửi "đi", "nào" lên server)
@@ -800,7 +878,7 @@ class EdgeRunner:
         if one_shot:
             text = self.transcribe_command(audio)
             if text.strip():
-                resp = self.handle_command(text)
+                resp = self.handle_command(text, audio=audio)
                 if resp and resp.get("needsFollowUp"):
                     self.listen_and_handle()
                 return
@@ -873,9 +951,15 @@ def build_configs(raw: dict) -> dict:
     if "phonetic_patterns" in verify_raw:
         verify_raw["phonetic_patterns"] = tuple(tuple(p) for p in verify_raw["phonetic_patterns"])
     verify_cfg = _dataclass_from(WakeVerifyConfig, verify_raw)
+    speaker_cfg = _dataclass_from(SpeakerVerifyConfig, raw.get("speaker_verify"))
+    for attr in ("model", "store_path"):   # đường dẫn tương đối tính từ thư mục voice-service
+        p = Path(getattr(speaker_cfg, attr))
+        if not p.is_absolute():
+            setattr(speaker_cfg, attr, str(VOICE_SERVICE_ROOT / p))
     return {"edge": edge_cfg, "wake": wake_cfg, "mic": mic_cfg, "gate": gate_cfg,
             "command_stt": command_stt_cfg, "wake_stt": wake_stt_cfg,
-            "template": template_cfg, "verify": verify_cfg, "engine": str(wake_raw.get("engine", "template"))}
+            "template": template_cfg, "verify": verify_cfg, "speaker": speaker_cfg,
+            "engine": str(wake_raw.get("engine", "template"))}
 
 
 def main(config_path: str | Path, save_audio: str = "") -> None:
@@ -922,9 +1006,16 @@ def main(config_path: str | Path, save_audio: str = "") -> None:
         logger.error("Không mở được mic: %s", e)
         sys.exit(1)
 
+    speaker = None
+    if cfgs["speaker"].enabled:
+        speaker = SpeakerVerifier(cfgs["speaker"])
+        with cpu_affinity(edge_cfg.command_cpu_cores):
+            speaker.embed(np.zeros(16000, dtype=np.float32))   # nạp model trước, lần đầu không bị trễ
+        logger.info("🔐 Xác thực giọng BẬT — đã đăng ký: %s", ", ".join(speaker.speakers) or "(chưa có ai)")
+
     runner = EdgeRunner(mic, wake_stt, command_stt, client, player, edge_cfg,
                         cfgs["wake"], cfgs["gate"], template_detector=template,
-                        verify_cfg=cfgs["verify"])
+                        verify_cfg=cfgs["verify"], speaker=speaker)
 
     def _shutdown(signum, frame):
         logger.info("Đang dừng voice edge...")

@@ -41,6 +41,11 @@ _SNAP_RETRY_ERRORS = {None, "INTENT_NOT_FOUND", "DEVICE_NOT_FOUND", "DEVICE_TYPE
 
 logger = logging.getLogger(__name__)
 
+# Từ đệm được phép đứng cạnh tên phòng khi người dùng trả lời câu hỏi "phòng nào?" (đã bỏ dấu)
+_ROOM_ANSWER_FILLERS = frozenset(
+    "o cai ay day kia nay nhe nha nhá di a ạ la thi cho toi em minh phong ben trong khu vuc do vay chu nhe".split()
+)
+
 # Từ khóa nhận diện lệnh điều khiển toàn bộ thiết bị / cả nhà (word-boundary để tránh match nhầm chuỗi con)
 _ALL_KEYWORDS_RE = re.compile(
     r"\b(?:tất cả|tat ca|toàn bộ|toan bo|cả nhà|ca nha|hết|het|các|cac|mọi|moi|trong nhà|trong nha)\b",
@@ -967,7 +972,12 @@ class VoicePipeline:
                     has_new_verb = bool(re.search(r"\b(?:bat|tat|mo|dong|chay|kich\s+hoat|dung|tang|giam|dat|chinh|doi|chuyen)\b", raw_norm))
                     if not has_new_verb:
                         cand_rooms = list(dict.fromkeys(list(custom_rooms) + list(pending.candidate_rooms)))
-                        picked_room, _ = self.intent_mapper.extract_room(text, custom_rooms=cand_rooms)
+                        picked_room, room_rem = self.intent_mapper.extract_room(text, custom_rooms=cand_rooms)
+                        # Câu trả lời tên phòng chỉ gồm tên phòng + từ đệm ("ở phòng khách nhé", "cái ở phòng khách ấy").
+                        # Câu mới có nhắc tên phòng ("nhiệt độ phòng khách là bao nhiêu") KHÔNG phải câu trả lời.
+                        rem_words = strip_vietnamese_tones(room_rem.lower()).replace(",", " ").split()
+                        if picked_room and any(w not in _ROOM_ANSWER_FILLERS for w in rem_words):
+                            picked_room = None
                         if picked_room:
                             self.dialogue_state.clear_pending_clarification(session_key=session_key, home_id=eff_home_id)
                             if pending.action == "SCHEDULE_ACTION":
@@ -1300,6 +1310,18 @@ class VoicePipeline:
 
         if len(devices) > 1 and not is_all and "hết" not in (intent.matched_pattern or ""):
             distinct_rooms = sorted({d.room_name for d in devices if d.room_name})
+            if len(distinct_rooms) > 1 and all(str(d.status).upper() == "OFFLINE" for d in devices):
+                # Mọi thiết bị khớp đều ngoại tuyến → báo luôn, không bắt người dùng chọn phòng rồi mới báo
+                return PipelineResult(
+                    success=False,
+                    message=f"{dev_type_vi.capitalize()} hiện đang ngoại tuyến hoặc chưa kết nối.",
+                    transcript=text,
+                    intent=intent,
+                    error_code="DEVICE_OFFLINE",
+                    status="DEVICE_OFFLINE",
+                    total_duration_ms=(time.perf_counter() - t_start) * 1000,
+                    step_durations=step_durations,
+                )
             if len(distinct_rooms) > 1:
                 # Lưu trạng thái chờ làm rõ đa lượt (Mục 5) để lượt sau người dùng chỉ cần nói tên phòng hoặc "tất cả"
                 if not is_compound_sub:
@@ -1339,10 +1361,17 @@ class VoicePipeline:
         )
         step_durations["dispatch_ms"] = (time.perf_counter() - t0) * 1000
 
+        # Gọi đúng tên riêng của 1 thiết bị (VD: LED tên "quạt") → câu trả lời dùng tên đó
+        name_override = ""
+        if len(devices) == 1 and hint and devices[0].device_name and (
+            strip_vietnamese_tones(hint.lower()).strip() == strip_vietnamese_tones(devices[0].device_name.lower()).strip()
+        ):
+            name_override = devices[0].device_name
         message = dispatch_result.summary_message(
             intent.action, device_type, room, intent.parameters,
             pattern=intent.matched_pattern or "",
             hint=hint,
+            name_override=name_override,
         )
 
         effective_room = room
