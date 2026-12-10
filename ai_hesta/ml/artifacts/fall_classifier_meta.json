@@ -1,0 +1,31 @@
+{
+  "arch": "tcn1d",
+  "threshold": 0.54,
+  "window_len": 30,
+  "feature_dim": 55,
+  "target_fps": 15.0,
+  "ema_alpha": 0.45,
+  "consecutive_required": 2,
+  "val_metrics": {
+    "tp": 41,
+    "fn": 2,
+    "fp": 10,
+    "tn": 36,
+    "accuracy": 0.8652,
+    "precision": 0.8039,
+    "recall": 0.9535,
+    "f1": 0.8723,
+    "video_roc_auc": 0.8847,
+    "video_pr_auc": 0.8122
+  },
+  "onnx": {
+    "onnx_path": "fall_classifier.onnx",
+    "size_kb": 253.6,
+    "params": 64833,
+    "max_abs_diff": 9.5367431640625e-07,
+    "cpu_latency_ms": 0.102
+  },
+  "train_videos": 352,
+  "val_videos": 89,
+  "fsm_threshold": 0.46
+}
