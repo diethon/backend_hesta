@@ -94,7 +94,7 @@ edge:
     pad_head_ms: 250
     pad_tail_ms: 500
     normalize_peak: 0.8
-    hotwords: "cửa cuốn, mở cửa cuốn, đóng cửa cuốn, dừng cửa cuốn, đèn chiếu, phòng khách, phòng ngủ, phòng bếp, độ sáng, điều hòa, ổ cắm, bật đèn, tắt đèn, tắt quạt, tắt điều hòa, kịch bản, chế độ, buồn ngủ, chơi game, rèm, quạt, bật, tắt"
+    hotwords: "cửa cuốn, mở cửa cuốn, đóng cửa cuốn, dừng cửa cuốn, cửa chính, mở cửa chính, đóng cửa chính, đèn chiếu, phòng khách, phòng ngủ, phòng bếp, độ sáng, điều hòa, ổ cắm, bật đèn, tắt đèn, tắt quạt, tắt điều hòa, kịch bản, chế độ, buồn ngủ, chơi game, rèm, quạt, bật, tắt"
   mic:
     device: "USB"            # chuỗi con tên mic (arecord -l / --list); mic laptop: "Realtek"; trống = mặc định
     post_playback_mute_ms: 150
