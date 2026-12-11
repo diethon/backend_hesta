@@ -167,6 +167,38 @@ def is_whole_house_clause(text: str) -> bool:
     return any(w in t_clean for w in WHOLE_HOUSE_KEYWORDS)
 
 
+_IMPLICIT_VERB_RE = re.compile(r"(?<!\w)(bật|tắt|mở|đóng|dừng)(?!\w)", re.IGNORECASE)
+_TIMER_WORDS_RE = re.compile(r"(?<!\w)(hẹn giờ|phút|giây|tiếng|nữa|sau)(?!\w)", re.IGNORECASE)
+_SCENE_TAIL_RE = re.compile(r"(?<!\w)(kịch bản|chế độ|ngữ cảnh)\s*$", re.IGNORECASE)
+
+
+def _insert_implicit_breaks(text: str) -> str:
+    """STT không có dấu phẩy: 'bật ti vi bật đèn chiếu ti vi và tắt đèn' → chèn ', ' trước động từ thứ hai.
+
+    Chỉ chèn khi cả vế trái (bắt đầu bằng động từ) và vế phải đều có thiết bị, vế trái không phải
+    hẹn giờ và không kết thúc bằng 'kịch bản/chế độ' (tên kịch bản có thể chứa 'tắt', 'mở'...)."""
+    out = text
+    pos = 0
+    while True:
+        m = None
+        for cand in _IMPLICIT_VERB_RE.finditer(out, pos):
+            if cand.start() == 0:
+                continue
+            left, right = out[: cand.start()].rstrip(), out[cand.start():]
+            seg_start = max(left.rfind(","), left.rfind(";"))
+            seg = left[seg_start + 1:].strip() if seg_start >= 0 else left
+            seg = re.split(r"\s+(?:và|rồi|với|sau đó|đồng thời|cùng lúc)\s+", seg, flags=re.IGNORECASE)[-1]
+            if (find_action_verb(seg) and extract_device_phrase(seg) and extract_device_phrase(right)
+                    and not _TIMER_WORDS_RE.search(seg) and not _SCENE_TAIL_RE.search(seg)
+                    and not re.search(r"(?:,|;|(?<!\w)(?:và|rồi|với|sau đó|đồng thời|cùng lúc))$", left, re.IGNORECASE)):
+                m = cand
+                break
+        if m is None:
+            return out
+        out = out[: m.start()].rstrip() + ", " + out[m.start():]
+        pos = m.start() + 2
+
+
 def split_compound_command(text: str, custom_rooms: Optional[List[str]] = None) -> List[str]:
     """Tách câu lệnh phức/kép tiếng Việt thành danh sách các câu lệnh đơn lẻ.
 
@@ -185,6 +217,7 @@ def split_compound_command(text: str, custom_rooms: Optional[List[str]] = None) 
     # 1. Chuẩn hóa các cụm từ kỹ thuật hay bị nói chèn chữ 'và'
     # VD: 'đèn led và rgb' -> 'đèn led rgb'
     clean_text = re.sub(r"\b(đèn\s+)?led\s+và\s+rgb\b", r"\1led rgb", clean_text, flags=re.IGNORECASE)
+    clean_text = _insert_implicit_breaks(clean_text)
 
     # 2. Ghép regex tìm các liên từ (non-capturing group để chỉ lấy các mệnh đề)
     split_pattern = r"(?:" + "|".join(CLAUSE_CONJUNCTIONS) + r")"

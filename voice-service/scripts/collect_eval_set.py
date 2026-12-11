@@ -135,8 +135,71 @@ def name_prompts(speaker: str) -> list[dict]:
     return [{"part": "names", "text": t} for t in out[:N_NAMES]]
 
 
+# Lệnh nhiều thiết bị / đủ loại thiết bị / kịch bản (ít LED, độ sáng) — tên theo DB nhà thật.
+MULTI_PHRASES = [
+    "bật đèn phòng khách và bật quạt phòng khách",
+    "tắt TV và tắt đèn chiếu TV",
+    "mở rèm phòng ngủ và tắt đèn ngủ master",
+    "bật điều hòa DAIKIN và đóng rèm phòng ngủ",
+    "tắt máy tính và tắt đèn phòng ngủ của con",
+    "bật máy bơm nước và tắt đèn garage",
+    "đóng cửa cuốn và tắt đèn garage",
+    "bật TV, bật đèn chiếu TV và tắt đèn phòng khách",
+    "tắt quạt phòng khách và bật điều hòa",
+    "bật ổ cắm phòng ngủ của con và bật máy tính",
+    "mở cửa chính và bật đèn phòng khách",
+    "tắt đèn phòng bếp và tắt đèn phòng khách",
+    "đóng cửa chính, đóng cửa cuốn và tắt hết đèn",
+    "bật quạt phòng khách rồi bật TV",
+    "tắt điều hòa và mở rèm phòng ngủ",
+    "bật quạt phòng khách",
+    "tắt TV",
+    "bật máy tính",
+    "tắt ổ cắm phòng ngủ của con",
+    "chỉnh điều hòa 25 độ",
+    "tăng nhiệt độ điều hòa lên 2 độ",
+    "mở cửa cuốn",
+    "dừng cửa cuốn",
+    "đóng rèm phòng ngủ",
+    "tắt máy bơm nước",
+    "mở cửa chính phòng khách",
+    "bật đèn phòng bếp",
+    "tắt hết thiết bị phòng khách",
+    "tắt tất cả thiết bị trong nhà",
+    "tắt tất cả đèn trong nhà",
+    "tắt hết thiết bị phòng ngủ master",
+    "bật kịch bản Chúc ngủ ngon",
+    "tắt kịch bản Chúc ngủ ngon",
+    "bật kịch bản Về nhà",
+    "tắt kịch bản Về nhà",
+    "tôi đi ngủ đây",
+    "tôi về nhà rồi",
+    "chạy kịch bản Về nhà",
+    "sau 10 phút tắt quạt phòng khách",
+    "20 phút nữa tắt điều hòa",
+    "sau 5 phút tắt TV",
+    "nhiệt độ phòng khách là bao nhiêu",
+    "độ ẩm trong nhà bao nhiêu",
+    "nhà đang bật những thiết bị nào",
+    "cửa cuốn đang mở hay đóng",
+    "nóng quá bật quạt lên giùm",
+    "phòng khách tối quá bật đèn lên",
+    "tắt giùm cái TV đi",
+    "mở cửa cuốn cho tôi",
+    "bật điều hòa phòng ngủ master lên",
+    "bật đèn led RGB phòng con",
+]
+
+
 def prompts(speaker: str, only: str) -> list[dict]:
     items: list[dict] = []
+    if only in ("multi", "multi_full"):
+        if only == "multi_full":
+            items += [{"part": "enroll", "text": t} for t in ENROLL_PHRASES]
+            items += [{"part": "wake", "text": t} for t in WAKE_PHRASES]
+        multi = list(MULTI_PHRASES)
+        random.Random("multi-" + speaker).shuffle(multi)
+        return items + [{"part": "multi", "text": t} for t in multi]
     if only in ("", "names"):
         items += name_prompts(speaker)
     if only in ("", "enroll"):
@@ -267,7 +330,8 @@ def main() -> None:
     ap.add_argument("--config", default=str(ROOT / "config" / "voice_config.yaml"))
     ap.add_argument("--speaker", help="tên ngắn không dấu, VD: duc")
     ap.add_argument("--region", choices=REGIONS)
-    ap.add_argument("--only", default="", choices=["", "enroll", "wake", "cmd", "names"])
+    ap.add_argument("--only", default="", choices=["", "enroll", "wake", "cmd", "names", "multi", "multi_full"],
+                    help="multi_full = câu đăng ký + Hét ta ơi + 51 lệnh nhiều thiết bị/kịch bản")
     ap.add_argument("--redo", default="", help="thu lại các file, VD: names_04,cmd_30")
     ap.add_argument("--background", help="nhãn tiếng nền, VD: tv, nhac, quat, noichuyen")
     ap.add_argument("--minutes", type=float, default=10.0)

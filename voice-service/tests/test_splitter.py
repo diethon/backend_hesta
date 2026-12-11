@@ -181,3 +181,19 @@ def test_combine_all_offline_messages_into_one_sentence():
     ])
     assert msg == "Đèn Phòng khách và quạt hiện đang ngoại tuyến hoặc chưa kết nối."
 
+
+
+class TestImplicitBreaks:
+    """STT không có dấu phẩy: hai động từ liền nhau vẫn phải tách thành hai lệnh."""
+
+    def test_consecutive_verbs_without_conjunction(self):
+        from app.splitter import split_compound_command
+        assert split_compound_command("bật ti vi bật đèn chiếu ti vi và tắt đèn phòng khách") == [
+            "bật ti vi", "bật đèn chiếu ti vi", "tắt đèn phòng khách"]
+        assert split_compound_command("mở cửa cuốn đóng cửa chính") == ["mở cửa cuốn", "đóng cửa chính"]
+
+    def test_no_split_for_timer_scene_or_single(self):
+        from app.splitter import split_compound_command
+        for t in ("sau năm phút tắt ti vi", "hẹn giờ tắt quạt", "bật kịch bản tắt đèn",
+                  "bật đèn lên", "tắt đèn phòng ngủ"):
+            assert split_compound_command(t) == [t]
