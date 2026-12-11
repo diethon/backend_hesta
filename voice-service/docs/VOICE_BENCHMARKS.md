@@ -1,0 +1,94 @@
+# HESTA Voice AI: kết quả đo (dùng cho báo cáo hội đồng)
+
+Cập nhật lần cuối: 2026-12-11. Từ giờ mọi lần đo đều ghi thêm vào đây.
+Dữ liệu gốc (json) nằm trong `D:\hesta_voice_data\train\results\`. Nguồn và giấy phép của dữ liệu xem `SOURCES.md`.
+
+## 1. Phần cứng và cấu hình
+- Thiết bị chạy: Orange Pi 5 Plus 8 GB (RK3588, 8 nhân), mic USB AB13X, chạy hoàn toàn offline.
+- Train: laptop RTX 3050 4 GB, WSL2 Ubuntu, icefall / k2 / lhotse.
+- Nhận lệnh (STT): sherpa-onnx Zipformer tiếng Việt (transducer). Encoder và joiner lượng tử int8, decoder fp32. Giải mã modified_beam_search kèm danh sách từ ưu tiên.
+- Xác thực giọng: CAM++ (3D-Speaker, 16 kHz), so cosine với mẫu giọng trung bình.
+
+## 2. Dữ liệu train
+| Bộ | Giờ | Ghi chú |
+|---|---|---|
+| VN-SLU | 20,9 | câu lệnh nhà thông minh, 240 người nói |
+| ViMD | 71,8 | 63 tỉnh; ưu tiên Trung 100%, Nam 83%, Bắc 67% |
+| LSVSC | 30,5 | tiếng nói tổng quát |
+| MUSAN | 0,5 GB | trộn nhiễu khi train |
+| Tổng sau lọc (≤25 s) | 92,3 | 39 207 câu; dev 5,3 h |
+
+Lượt 2 (tên thiết bị trong nhà): 193 câu thu bằng mic Pi (người lạ "ban1" + chủ nhà), ×3 tốc độ (0,9 / 1,0 / 1,1) ×6 lần lặp, cộng 8 giờ lấy ngẫu nhiên từ dữ liệu cũ để không quên kiến thức chung. Tổng 6 919 câu.
+
+## 3. Quá trình train
+| Lượt | Epoch | Dev loss | Thời gian |
+|---|---|---|---|
+| Lượt 1 (92 h) | 4 | 0,283 → 0,155 → 0,147 → 0,149 | ~2 h/epoch |
+| Lượt 2 (mic Pi) | 3 | 0,223 → 0,220 → 0,219 | |
+Xuất model: lượt 1 lấy trung bình epoch 2–4, lượt 2 lấy trung bình epoch 1–3.
+
+## 4. Độ chính xác nhận lệnh (WER, % sai từ, càng thấp càng tốt)
+| Bộ đánh giá | Model gốc | Lượt 1 | Lượt 2 (đang chạy trên Pi) |
+|---|---|---|---|
+| ViMD test (63 tỉnh) | 9,77 | 6,69 | 7,29 |
+| – miền Trung | 12,51 | 8,78 | 9,08 |
+| – miền Bắc | 8,20 | 5,28 | 5,79 |
+| – miền Nam | 9,12 | 6,47 | 7,47 |
+| LSVSC test | 6,19 | 4,51 | 4,76 |
+| VN-SLU test (câu lệnh) | 12,56 | 4,87 | 5,22 |
+| 51 lệnh thu trên laptop (tên thiết bị thật) | 21,5 | 15,6 | 8,3 |
+| 40 lệnh chủ nhà, mic Pi (không dùng để train) | 14,3 | 13,4 | 7,6 |
+| "Hét ta ơi", mic Pi | ~66 | ~22 | 0 |
+| Nữ, giọng Huế, 49 lệnh nhiều thiết bị/kịch bản, mic Pi (người model chưa từng nghe) | 12,4 | – | 4,5 |
+
+Tốc độ: RTF ~0,05 (khoảng 0,1 s cho mỗi câu lệnh trên Pi). Lượt 2 không làm chậm hơn. Model nạp vào RAM mất 2,6 s, dùng khoảng 200 MB.
+
+## 5. Chạy hết luồng lệnh (STT → hiểu lệnh → đúng thiết bị, thiết bị giả lập)
+| Bộ | Model gốc | Lượt 1 | Lượt 2 |
+|---|---|---|---|
+| 51 lệnh laptop | 50/51 | 50/51 | 51/51 |
+| Nữ Huế, 49 lệnh | – | – | 43/49 → 45/49 sau khi sửa (*) |
+| 187 câu văn bản (kiểm tra phần hiểu lệnh) | | | 187/187 |
+| Thử thật trên Pi, chủ nhà nói 30 lệnh | | | nghe đúng 28/30 |
+
+(*) Sửa ngày 2026-12-11 sau khi chấm bộ giọng Huế:
+- Thêm "cửa chính" vào danh sách từ ưu tiên. Trước đó "cửa chính" bị nghe thành "cửa cuốn chính". Sau khi sửa, 2/2 câu đúng; các bộ khác không đổi (chủ nhà 7,6%, người lạ 1 4,2%). WER giọng Huế (chưa chuẩn hoá) 12,2% → 11,6%.
+- Tách lệnh khi hai động từ đứng liền nhau mà không có "và" (STT không có dấu phẩy), ví dụ "bật ti vi bật đèn chiếu ti vi và tắt đèn phòng khách" giờ chạy đủ 3 lệnh.
+- 4 câu còn sai: 3 câu nghe nhầm thật ("độ ẩm"→"độ sáng", "hay đóng"→"hãy đóng", "bật đèn lên"→"bật đèn led"), 1 câu chỉ khác cách đọc "TV"/"ti vi" trong câu trả lời (thiết bị vẫn đúng).
+- Kiểm thử: 613 test đạt, 187/187 câu văn bản.
+
+## 6. Xác thực giọng
+Chọn model trên ViMD (206 người nói), đo bằng EER (%):
+| Độ dài câu | CAM++ | ERes2NetV2 |
+|---|---|---|
+| 0,8 s | 7,82 | 4,97 |
+| 1,2 s | 3,72 | 2,81 |
+| 2,5 s | 1,88 | 1,24 |
+| 4 s | 1,81 | 0,94 |
+Thời gian chấm mỗi câu: CAM++ khoảng 35 ms, ERes2NetV2 khoảng 235 ms (đo trên laptop). Chọn CAM++ vì nhanh.
+
+Trên mic Pi (điểm cosine; ngưỡng wake 0,55 với mẫu "Hét ta ơi" riêng, ngưỡng lệnh 0,58):
+| Người nói | "Hét ta ơi" | Câu lệnh |
+|---|---|---|
+| Chủ nhà (đo chéo, bỏ từng câu khỏi mẫu) | thấp nhất 0,65 | 0,61–0,79 |
+| Người lạ 1 (nam, miền Trung) | 0/12 lọt, cao nhất 0,42 | 0/40 lọt, cao nhất 0,50 |
+| Người lạ 2 (nữ, Huế) | 0/12 lọt, cao nhất 0,42 | 0/57 lọt, cao nhất 0,38 |
+Pi chấm mỗi lần mất 40–120 ms.
+
+Thử trực tiếp trên Pi (2026-12-11, 20:09–20:18): người lạ 2 (nữ, Huế) gọi nhiều lần trước mic, 0 lần máy phản hồi. Máy dừng ngay ở lớp 1 (so mẫu), chưa tới bước xác thực giọng. Chủ nhà gọi xen kẽ thì đều được nhận, điểm giọng 0,62–0,81.
+
+Các bước cải tiến khi thử thật:
+- Mẫu giọng chỉ lấy từ câu dài: chủ nhà gọi "Hét ta ơi" chỉ được 0,34–0,55 điểm, bị chặn nhầm 6/10 lần.
+- Thêm mẫu "Hét ta ơi" riêng, lấy từ 50 lần gọi thật trên Pi cộng 12 câu thu sẵn, và chấm kèm 0,6 s ngay trước câu gọi: chủ nhà được 0,61–0,84 điểm.
+- Bỏ kiểm tra lại câu lệnh khi câu gọi đã khớp giọng, để giọng nói đổi giọng hoặc câu ngắn không bị chặn nhầm.
+
+## 7. Wake word "Hét ta ơi" (3 lớp)
+1. So MFCC+DTW với mẫu có sẵn: khoảng 40 ms, gần như không tốn CPU.
+2. Zipformer nghe lại đoạn đó và phải ra chữ "hét ta…": khoảng 150–170 ms. Lớp này chặn câu nói chuyện thường.
+3. Xác thực giọng chủ nhà: khoảng 40–90 ms.
+Thử thật (chủ nhà, khoảng 100 lần gọi): nhận gần như toàn bộ.
+Hạn chế: lớp 1 dựa vào mẫu của từng người, nên giọng vùng miền nặng ("hẹt ta") có thể không qua. Hướng tiếp theo: mô hình KWS train bằng dữ liệu nhiều vùng miền.
+
+## 8. Còn thiếu
+- Đo kích hoạt nhầm khi có tiếng nền (TV/nhạc, 10 phút trở lên).
+- Thêm người nói thật (đặc biệt người lạ gọi trực tiếp trước mic).
