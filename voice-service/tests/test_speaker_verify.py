@@ -93,3 +93,21 @@ def test_wake_print_used_for_wake_check(ver):
 def test_wake_enroll_requires_main_enrollment(ver):
     with pytest.raises(ValueError):
         ver.enroll("Lạ", [_voice(5)] * 3, wake=True)
+
+
+def test_learn_wake_adds_to_wake_profile_with_cap(tmp_path):
+    cfg = SpeakerVerifyConfig(enabled=True, store_path=str(tmp_path / "vp.json"), threshold=0.8,
+                              wake_print_threshold=0.8, max_learned_wake=2)
+    v = SpeakerVerifier(cfg, embedder=_embedder)
+    assert v.learn_wake("Đức", np.ones(16)) == 0          # chưa đăng ký → không học
+    v.enroll("Đức", [_voice(1), _voice(1)])
+    v.enroll("Đức", [_voice(1)], wake=True)
+    r = v.verify_wake(_voice(1))
+    assert r.accepted and r.embedding is not None
+    for _ in range(3):
+        n = v.learn_wake("Đức", r.embedding)
+    assert n == 2                                           # giữ tối đa max_learned_wake
+    v2 = SpeakerVerifier(cfg, embedder=_embedder)          # đã lưu xuống file
+    assert len(v2._store["Đức"]["learned_wake"]) == 2 and len(v2._store["Đức"]["wake_embeddings"]) == 1
+    v.remove("Đức")
+    assert v.learn_wake("Đức", r.embedding) == 0

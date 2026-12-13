@@ -82,6 +82,44 @@ Các bước cải tiến khi thử thật:
 - Thêm mẫu "Hét ta ơi" riêng, lấy từ 50 lần gọi thật trên Pi cộng 12 câu thu sẵn, và chấm kèm 0,6 s ngay trước câu gọi: chủ nhà được 0,61–0,84 điểm.
 - Bỏ kiểm tra lại câu lệnh khi câu gọi đã khớp giọng, để giọng nói đổi giọng hoặc câu ngắn không bị chặn nhầm.
 
+### 6b. Đăng ký giọng bằng ít câu (2026-12-14)
+Script `bench_enroll_strategies.py`, kết quả `train/results/enroll_strategies.json`. Mỗi người trong 3 người (chủ nhà, người lạ 1, người lạ 2) lần lượt đóng vai chủ nhà, 2 người còn lại là người lạ. Bốc ngẫu nhiên k câu "Hét ta ơi" làm mẫu, 30 lần mỗi vai, chấm các câu còn lại. Ngưỡng 0,55.
+
+| Số câu mẫu | Nhân bản | Nhận chủ nhà | Điểm chủ nhà (5% thấp nhất) | Lọt người lạ | EER |
+|---|---|---|---|---|---|
+| 3 | không | 96,8% | 0,59 | 0,14% | 1,9% |
+| 3 | có | 97,2% | 0,61 | 0,19% | 1,6% |
+| 5 | không | 97,6% | 0,66 | 0,19% | 1,2% |
+| 5 | có | 97,3% | 0,64 | 0,42% | 1,9% |
+| 8 | không | 96,7% | 0,69 | 0,28% | 1,4% |
+| 8 | có | 96,9% | 0,66 | 0,79% | 2,0% |
+
+- Thêm câu chủ yếu làm điểm của chủ nhà cách ngưỡng xa hơn, tỉ lệ nhận gần như không đổi. 5 câu là đủ.
+- Nhân bản mẫu (tốc độ, âm lượng, nhiễu MUSAN) không giúp, còn làm người lạ lọt nhiều hơn. Không dùng.
+- Các lần lọt đều là giữa hai người lạ cùng miền Trung (điểm cao nhất 0,54–0,57). Với mẫu của chủ nhà, người lạ cao nhất chỉ 0,45.
+- Tự học khi dùng (thêm câu gọi có điểm ≥ ngưỡng + 0,10 vào mẫu): trên bộ thu này không đo được cải thiện (97,2% → 97,2% khi bắt đầu từ 5 câu), vì luồng thử chỉ có khoảng 4 câu gọi mỗi lần. 0 câu của người lạ bị học nhầm. Cần đo lại bằng log sử dụng thật.
+- Khác mic: 81 câu lệnh của chủ nhà thu bằng mic laptop, chấm với mẫu dựng từ mic Pi, chỉ được nhận 70% (điểm trung bình 0,60, ngưỡng 0,58). Mẫu dựng từ một mic dùng sang mic khác bị kém đi rõ.
+
+### 6c. Đo trên 80 lần chủ nhà gọi thật trên Pi (2026-12-14)
+Script `bench_enroll_live.py`, kết quả `train/results/enroll_live.json`. Mẫu dựng từ k lần gọi đầu tiên, chấm trên 70 lần gọi sau (từ lần 11); người lạ là 24 câu gọi của 2 người lạ. Ngưỡng 0,55.
+
+| Cách dựng mẫu | Nhận chủ nhà | Điểm thấp nhất | Lọt người lạ (điểm cao nhất) |
+|---|---|---|---|
+| 3 lần gọi thật | 87,1% | 0,37 | 0% (0,39) |
+| 5 lần gọi thật | 92,9% | 0,36 | 0% (0,38) |
+| 8 lần gọi thật | 92,9% | 0,38 | 0% (0,39) |
+| 10 lần gọi thật | 94,3% | 0,41 | 0% (0,41) |
+| 5 câu thu bằng script (cắt âm khác) | 82,1% | 0,36 | 0% (0,43) |
+| 12 câu thu bằng script | 87,1% | 0,38 | 0% (0,45) |
+
+Tự học (thêm câu có điểm ≥ 0,65, tối đa 30 câu), người lạ thử gọi xen giữa luồng:
+| Bắt đầu từ | Nhận chủ nhà nửa sau: không học → có học | Lọt người lạ | Câu người lạ bị học nhầm |
+|---|---|---|---|
+| 3 câu | 74,3% → 88,6% | 0% | 0 |
+| 5 câu | 85,7% → 88,6% | 0% | 0 |
+
+Kết luận: đăng ký 5 câu gọi theo đúng cách edge cắt âm (trình thu web) + 3 câu dài, bật tự học. Lưu ý: các số trên chấm đoạn câu gọi không kèm 0,6 s ngữ cảnh; khi chạy thật edge chấm cả ngữ cảnh nên điểm chủ nhà thường cao hơn.
+
 ## 7. Wake word "Hét ta ơi" (3 lớp)
 1. So MFCC+DTW với mẫu có sẵn: khoảng 40 ms, gần như không tốn CPU.
 2. Zipformer nghe lại đoạn đó và phải ra chữ "hét ta…": khoảng 150–170 ms. Lớp này chặn câu nói chuyện thường.

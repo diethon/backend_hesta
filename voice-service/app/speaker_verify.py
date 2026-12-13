@@ -52,6 +52,12 @@ class SpeakerVerifyConfig:
     max_wake_clips: int = 20
     # True: câu gọi đã khớp giọng → câu lệnh cùng lượt không kiểm tra lại (ổn định hơn khi demo)
     trust_verified_wake: bool = False
+    # Tự học khi dùng: câu gọi khớp chắc (điểm ≥ wake_print_threshold + learn_margin) và có lệnh theo sau
+    # → thêm vào mẫu wake ("learned_wake", tối đa max_learned_wake, câu đăng ký gốc luôn giữ).
+    # Đo trên 80 lần gọi thật (bench_enroll_live.py): đăng ký 5 câu, nửa sau 86% → 89%; 3 câu 74% → 89%.
+    learn_wake: bool = False
+    learn_margin: float = 0.10
+    max_learned_wake: int = 30
 
 
 @dataclass
@@ -62,6 +68,7 @@ class VerifyResult:
     scores: dict[str, float] = field(default_factory=dict)
     reason: str = ""
     ms: float = 0.0
+    embedding: np.ndarray | None = None
 
 
 def _to_float(audio: np.ndarray) -> np.ndarray:
@@ -188,7 +195,22 @@ class SpeakerVerifier:
             return True
 
     def _profile(self, name: str, key: str = "embeddings") -> np.ndarray:
-        return _l2(np.mean(np.array(self._store[name][key], dtype=np.float32), axis=0))
+        vecs = list(self._store[name][key])
+        if key == "wake_embeddings":
+            vecs += self._store[name].get("learned_wake", [])
+        return _l2(np.mean(np.array(vecs, dtype=np.float32), axis=0))
+
+    def learn_wake(self, name: str, embedding: np.ndarray) -> int:
+        """Thêm 1 câu gọi đã xác thực chắc chắn vào mẫu wake của `name`. Trả về số câu đã học."""
+        with self._lock:
+            self.load_store()           # tiến trình khác (web) có thể vừa sửa file
+            entry = self._store.get(name)
+            if entry is None or not entry.get("wake_embeddings"):
+                return 0
+            learned = entry.get("learned_wake", []) + [np.asarray(embedding, dtype=np.float32).tolist()]
+            entry["learned_wake"] = learned[-max(0, self.config.max_learned_wake):]
+            self._save()
+            return len(entry["learned_wake"])
 
     def has_wake_prints(self) -> bool:
         return any(v.get("wake_embeddings") for v in self._store.values())
@@ -212,7 +234,7 @@ class SpeakerVerifier:
         ok = scores[best] >= self.config.wake_print_threshold
         return VerifyResult(ok, best if ok else None, scores[best], scores,
                             reason="" if ok else "giọng không khớp người đã đăng ký",
-                            ms=(time.perf_counter() - t0) * 1000)
+                            ms=(time.perf_counter() - t0) * 1000, embedding=e)
 
     # ---- verify ----
     def verify(self, audio: np.ndarray, threshold: float | None = None) -> VerifyResult:

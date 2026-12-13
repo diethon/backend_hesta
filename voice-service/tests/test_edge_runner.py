@@ -618,3 +618,41 @@ def test_speaker_trust_verified_wake_skips_command_check():
     r.step_idle()
     assert r.client.sent == ["lạnh quá"]
     assert len(r.speaker.calls) == 1                 # chỉ kiểm tra câu gọi
+
+
+class LearningSpeaker(FakeSpeaker):
+    def __init__(self, score):
+        super().__init__([True])
+        self.config.learn_wake = True
+        self.config.wake_print_threshold = 0.55
+        self.score = score
+        self.learned = []
+
+    def verify_wake(self, audio):
+        from app.speaker_verify import VerifyResult
+        self.calls.append((len(audio), "wake"))
+        return VerifyResult(True, "Đức", self.score, embedding=np.ones(4))
+
+    def learn_wake(self, name, emb):
+        self.learned.append(name)
+        return len(self.learned)
+
+
+@pytest.mark.parametrize("score,expect", [(0.8, ["Đức"]), (0.6, [])])
+def test_speaker_learns_confident_wake_only_after_command(score, expect):
+    mic = FakeMic(_speech(0.7), _silence(0.6), _speech(1.2), _silence(0.6))
+    r = _template_runner(mic, ["hét ta ơi", "bật đèn phòng khách"], FakeTemplate())
+    r.speaker = LearningSpeaker(score)
+    r.speaker.config.trust_verified_wake = True
+    r.step_idle()
+    assert r.client.sent == ["bật đèn phòng khách"]
+    assert r.speaker.learned == expect
+
+
+def test_speaker_no_learning_without_command():
+    mic = FakeMic(_speech(0.7), _silence(1.5))
+    r = _template_runner(mic, ["hét ta ơi"], FakeTemplate())
+    r.cfg.listen_timeout_s = 0.5
+    r.speaker = LearningSpeaker(0.9)
+    r.step_idle()
+    assert r.client.sent == [] and r.speaker.learned == []
