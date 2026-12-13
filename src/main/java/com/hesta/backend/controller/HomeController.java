@@ -5,6 +5,7 @@ import jakarta.validation.Valid;
 
 
 import com.hesta.backend.dto.response.ApiResponse;
+import com.hesta.backend.dto.response.HomeSummaryResponse;
 
 import com.hesta.backend.enums.HomeRole;
 
@@ -22,6 +23,7 @@ import org.springframework.web.bind.annotation.*;
 
 
 
+import java.util.List;
 import java.util.Map;
 
 import java.util.UUID;
@@ -44,11 +46,11 @@ public class HomeController {
 
     @GetMapping("/my-homes")
 
-    public ResponseEntity<ApiResponse<Object>> getMyHomes(@AuthenticationPrincipal CustomUserDetails userDetails) {
+    public ResponseEntity<ApiResponse<List<HomeSummaryResponse>>> getMyHomes(@AuthenticationPrincipal CustomUserDetails userDetails) {
 
-        Object result = homeService.getUserHomes(userDetails.getId());
+        List<HomeSummaryResponse> result = homeService.getUserHomes(userDetails.getId());
 
-        return ResponseEntity.ok(ApiResponse.builder()
+        return ResponseEntity.ok(ApiResponse.<List<HomeSummaryResponse>>builder()
 
                 .code(1000)
 
