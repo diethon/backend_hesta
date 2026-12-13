@@ -354,6 +354,7 @@ class EdgeRunner:
         self.speaker = speaker if (speaker is not None and speaker.config.enabled) else None
         self._wake_audio: np.ndarray | None = None
         self._wake_verified = False
+        self._learn_pending = None
         self.speaker_stats = {"wake_rejected": 0, "cmd_rejected": 0, "accepted": 0}
         self.template = template_detector if (template_detector and template_detector.ready) else None
         self._last_wake = 0.0
@@ -380,6 +381,12 @@ class EdgeRunner:
         self._command_last_used = time.monotonic()
         self._stop = threading.Event()
         self._last_command_audio: np.ndarray | None = None
+        # Quản lý giọng chủ nhà từ web (app/speaker_admin.py): bật/tắt + thu mẫu bằng mic này
+        self.admin = None
+        self._speaker_obj = speaker
+        self._pending_job: dict | None = None
+        self._admin_next = 0.0
+        self._admin_sigs: dict[str, Any] = {}
 
     def _save_command(self, audio: np.ndarray | None, text: str, resp: dict | None, stt_ms: float) -> None:
         """Lưu câu lệnh vừa nói (chỉ trên máy, thư mục gitignore) để tái hiện lỗi Whisper offline."""
@@ -463,7 +470,8 @@ class EdgeRunner:
             self.command_stt.unload_model()
 
     # ---- thu đoạn nói ----
-    def capture_segment(self, start_timeout_s: float | None, max_len_s: float) -> np.ndarray | None:
+    def capture_segment(self, start_timeout_s: float | None, max_len_s: float,
+                        keep_context: bool = False) -> np.ndarray | None:
         """Đọc mic qua AudioGate tới khi có 1 đoạn nói hoàn chỉnh.
 
         start_timeout_s: None = chờ vô hạn (chế độ IDLE).
@@ -473,17 +481,19 @@ class EdgeRunner:
         gate.reset()
         idle = start_timeout_s is None
         ctx_chunks = (max(0, self.verify_cfg.context_ms) // max(1, self.gate_cfg.chunk_ms)
-                      if idle and self.verifier is not None else 0)
+                      if keep_context or (idle and self.verifier is not None) else 0)
         history: deque | None = deque(maxlen=int(max_len_s / self.chunk_s) + ctx_chunks
                                       + self.gate_cfg.max_silence_chunks
                                       + self.gate_cfg.preroll_chunks + 4) if ctx_chunks else None
-        if idle:
+        if idle or keep_context:
             self._last_context = None
         waited = 0.0
         recorded = 0.0
         discarding = False      # đang bỏ một đoạn nói quá dài, chờ tới khi im lặng
         quiet_chunks = 0
         while not self._stop.is_set():
+            if idle and self.admin is not None and not gate.is_recording() and self.admin_tick():
+                return None     # web yêu cầu thu mẫu giọng → step_idle xử lý
             chunk = self.mic.read(timeout=1.0)
             if chunk is None:
                 if start_timeout_s is not None and not gate.is_recording():
@@ -652,6 +662,7 @@ class EdgeRunner:
         Sai giọng → im lặng bỏ qua (TV, người lạ không làm hệ thống "thức dậy")."""
         self._wake_audio = None
         self._wake_verified = False
+        self._learn_pending = None
         if self.speaker is None:
             return True
         if not self.speaker.has_speakers():
@@ -674,7 +685,21 @@ class EdgeRunner:
             return False
         self._wake_audio = np.asarray(audio)
         self._wake_verified = True
+        cfg = self.speaker.config
+        if (getattr(cfg, "learn_wake", False) and getattr(r, "embedding", None) is not None
+                and r.speaker and r.score >= cfg.wake_print_threshold + cfg.learn_margin):
+            self._learn_pending = (r.speaker, r.embedding)   # chỉ học khi có lệnh theo sau
         return True
+
+    def _learn_after_command(self) -> None:
+        pending, self._learn_pending = self._learn_pending, None
+        if pending is None or self.speaker is None or not hasattr(self.speaker, "learn_wake"):
+            return
+        try:
+            n = self.speaker.learn_wake(*pending)
+            logger.info("🔐 Tự học thêm câu gọi của %s (đã học %d câu)", pending[0], n)
+        except Exception as e:
+            logger.warning("Không lưu được câu gọi tự học: %s", e)
 
     def speaker_ok_command(self, audio: np.ndarray | None) -> bool:
         """Trước khi gửi lệnh lên server: kiểm tra giọng trên (đoạn wake + câu lệnh)."""
@@ -723,6 +748,8 @@ class EdgeRunner:
         server_ms = (time.perf_counter() - t0) * 1000
         logger.info("%s %s (server %.0fms)", "✅" if resp.get("success") else "❌",
                     resp.get("message", ""), server_ms)
+        if getattr(self, "_learn_pending", None) is not None:
+            self._learn_after_command()
         audio = decode_audio_data(resp.get("audioData"))
         if not audio and resp.get("audioUrl"):
             try:
@@ -857,6 +884,10 @@ class EdgeRunner:
 
     def step_idle(self) -> None:
         audio = self.capture_segment(None, self.spotter.config.max_segment_s)
+        if self._pending_job is not None:
+            job, self._pending_job = self._pending_job, None
+            self.run_admin_job(job)
+            return
         if audio is None:
             return
         if self.template is not None:
@@ -885,6 +916,57 @@ class EdgeRunner:
 
         self.play(self.ready_audio())   # mic tắt + xả buffer → bỏ luôn phần "ơi"
         self.listen_and_handle()
+
+    # ---- giọng chủ nhà quản lý từ web ----
+    def admin_tick(self, interval_s: float = 0.5) -> bool:
+        """Gọi định kỳ khi đang chờ wake: báo còn sống, nạp lại cài đặt/mẫu, nhận yêu cầu thu.
+        True = có yêu cầu thu mẫu đang chờ."""
+        now = time.monotonic()
+        if now < self._admin_next:
+            return self._pending_job is not None
+        self._admin_next = now + interval_s
+        try:
+            self.admin.touch_heartbeat()
+            self.sync_admin_settings()
+            if self._pending_job is None:
+                self._pending_job = self.admin.next_job()
+        except Exception:
+            logger.exception("Lỗi đồng bộ giọng chủ nhà")
+        return self._pending_job is not None
+
+    def sync_admin_settings(self) -> None:
+        a, obj = self.admin, self._speaker_obj
+        if obj is not None:
+            sig = Path(obj.config.store_path).stat().st_mtime if Path(obj.config.store_path).exists() else 0.0
+            if self._admin_sigs.get("store") not in (None, sig):
+                obj.load_store()
+                logger.info("🔐 Đã nạp lại mẫu giọng: %s", ", ".join(obj.speakers) or "(chưa có ai)")
+            self._admin_sigs["store"] = sig
+        want = obj if (obj is not None and a.enabled()) else None
+        if (want is None) != (self.speaker is None):
+            logger.info("🔐 Xác thực giọng %s (cài đặt từ web)", "BẬT" if want is not None else "TẮT")
+        self.speaker = want
+        tsig = a.templates_signature()
+        if self.template is not None and self._admin_sigs.get("tpl") not in (None, tsig):
+            self.template.reload()
+        self._admin_sigs["tpl"] = tsig
+
+    def run_admin_job(self, job: dict) -> None:
+        kind = job.get("kind", "")
+        logger.info("🎙️ Web yêu cầu thu mẫu (%s) — đang nghe...", kind)
+        ctx_keep = kind in ("wake", "test")
+        audio = self.capture_segment(float(job.get("start_timeout_s", 8.0)), float(job.get("max_len_s", 5.0)),
+                                     keep_context=ctx_keep)
+        ctx = self._last_context if ctx_keep else None
+        self._last_context = None
+        if audio is None:
+            self.admin.finish_job(job["id"], None, error="timeout")
+            logger.info("🎙️ Không nghe thấy giọng trong lúc thu mẫu")
+            return
+        n_ctx = len(ctx) if ctx is not None else 0
+        full = np.concatenate([np.asarray(ctx, dtype=np.int16), audio]) if n_ctx else audio
+        self.admin.finish_job(job["id"], full, ctx_samples=n_ctx)
+        logger.info("🎙️ Đã thu mẫu %s: %.1f s", kind, len(audio) / self.gate_cfg.sample_rate)
 
     def run(self) -> None:
         logger.info("🎤 Đang chờ wake word 'Hesta' / 'Hesta ơi'...")
@@ -1006,16 +1088,26 @@ def main(config_path: str | Path, save_audio: str = "") -> None:
         logger.error("Không mở được mic: %s", e)
         sys.exit(1)
 
+    from app.speaker_admin import SpeakerAdminStore
+    admin = SpeakerAdminStore(VOICE_SERVICE_ROOT / "data", Path(cfgs["template"].templates_dir)
+                              if Path(cfgs["template"].templates_dir).is_absolute()
+                              else VOICE_SERVICE_ROOT / cfgs["template"].templates_dir,
+                              default_enabled=cfgs["speaker"].enabled)
+    speaker_on = admin.enabled()          # cài đặt từ web (nếu có) thắng config
     speaker = None
-    if cfgs["speaker"].enabled:
+    if Path(cfgs["speaker"].model).exists():
         speaker = SpeakerVerifier(cfgs["speaker"])
-        with cpu_affinity(edge_cfg.command_cpu_cores):
-            speaker.embed(np.zeros(16000, dtype=np.float32))   # nạp model trước, lần đầu không bị trễ
-        logger.info("🔐 Xác thực giọng BẬT — đã đăng ký: %s", ", ".join(speaker.speakers) or "(chưa có ai)")
+        if speaker_on:
+            with cpu_affinity(edge_cfg.command_cpu_cores):
+                speaker.embed(np.zeros(16000, dtype=np.float32))   # nạp model trước, lần đầu không bị trễ
+    logger.info("🔐 Xác thực giọng %s — đã đăng ký: %s", "BẬT" if speaker_on else "TẮT",
+                ", ".join(speaker.speakers) if speaker else "(không có model)")
 
     runner = EdgeRunner(mic, wake_stt, command_stt, client, player, edge_cfg,
                         cfgs["wake"], cfgs["gate"], template_detector=template,
-                        verify_cfg=cfgs["verify"], speaker=speaker)
+                        verify_cfg=cfgs["verify"], speaker=speaker if speaker_on else None)
+    runner._speaker_obj = speaker
+    runner.admin = admin
 
     def _shutdown(signum, frame):
         logger.info("Đang dừng voice edge...")

@@ -198,6 +198,11 @@ try:
 except TypeError:
     app.add_middleware(CORSMiddleware, **cors_kwargs)
 
+# --- Giọng chủ nhà (bật/tắt xác thực, thu mẫu bằng mic Pi) quản lý từ web ---
+from app.speaker_api import build_router as _build_speaker_router  # noqa: E402
+
+app.include_router(_build_speaker_router(get_stt=lambda: _get_web_stt()))
+
 # --- API Key bảo vệ endpoint (nếu cần bảo vệ client ngoài, để trống = mở cho frontend web) ---
 VOICE_API_KEY = os.environ.get("VOICE_API_KEY", "")
 

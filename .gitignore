@@ -88,3 +88,6 @@ voice-service/wake_templates/
 voice-service/models/stt/
 voice-service/models/speaker/
 voice-service/data/voiceprints.json
+voice-service/data/speaker_settings.json
+voice-service/data/speaker_jobs/
+voice-service/data/speaker_enroll/
