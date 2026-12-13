@@ -1,8 +1,9 @@
 package com.hesta.backend.service;
 
-import com.hesta.backend.dto.response.ApiResponse;
+import com.hesta.backend.dto.response.HomeSummaryResponse;
 import com.hesta.backend.enums.HomeRole;
 
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -14,7 +15,7 @@ public interface HomeService {
     
     Object getHomeRooms(UUID userId, UUID homeId);
     void createHomeRoom(UUID userId, UUID homeId, String roomName, String icon, java.math.BigDecimal layoutX, java.math.BigDecimal layoutY);
-    Object getUserHomes(UUID userId);
+    List<HomeSummaryResponse> getUserHomes(UUID userId);
     void updateMemberRole(UUID ownerId, UUID homeId, UUID memberId, HomeRole newRole);
     void removeMember(UUID ownerId, UUID homeId, UUID memberId);
     Map<String, Object> createHome(UUID userId, String homeName);

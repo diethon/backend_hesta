@@ -2,11 +2,14 @@ package com.hesta.backend.service;
 
 import com.hesta.backend.entity.Home;
 import com.hesta.backend.entity.HomeMember;
+import com.hesta.backend.dto.response.HomeSummaryResponse;
 import com.hesta.backend.enums.HomeRole;
+import com.hesta.backend.enums.MemberStatus;
 import com.hesta.backend.exception.AppException;
 import com.hesta.backend.exception.ErrorCode;
 import com.hesta.backend.repository.HomeMemberRepository;
 import com.hesta.backend.repository.HomeRepository;
+import com.hesta.backend.repository.InstallationContractRepository;
 import com.hesta.backend.repository.MemberDeviceAccessRepository;
 import com.hesta.backend.repository.MemberRoomAccessRepository;
 import com.hesta.backend.service.impl.HomeServiceImpl;
@@ -17,8 +20,10 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -34,6 +39,9 @@ class HomeServiceTest {
 
     @Mock
     private HomeMemberRepository homeMemberRepository;
+
+    @Mock
+    private InstallationContractRepository installationContractRepository;
 
     @Mock
     private MemberRoomAccessRepository memberRoomAccessRepository;
@@ -54,6 +62,21 @@ class HomeServiceTest {
                 .id(homeId)
                 .name("Nhà của Phong")
                 .build();
+    }
+
+    @Test
+    void getUserHomes_flagsOnlyActiveHomesWithCameraHandover() {
+        Home other = Home.builder().id(UUID.randomUUID()).name("Other").build();
+        Home disabled = Home.builder().id(UUID.randomUUID()).name("Disabled").build();
+        when(homeMemberRepository.findByUserIdWithHomeOrderByJoinedAtDesc(userId)).thenReturn(List.of(
+                HomeMember.builder().home(home).role(HomeRole.MEMBER).build(),
+                HomeMember.builder().home(other).role(HomeRole.OWNER).build(),
+                HomeMember.builder().home(disabled).status(MemberStatus.DISABLED).build()));
+        when(installationContractRepository.findHomeIdsWithCamera(List.of(homeId, other.getId())))
+                .thenReturn(Set.of(homeId));
+
+        assertThat(homeService.getUserHomes(userId)).extracting(HomeSummaryResponse::hasCamera)
+                .containsExactly(true, false, false);
     }
 
     @Test
