@@ -39,6 +39,9 @@ speaker_verify:
   wake_print_threshold: 0.55   # mẫu "Hét ta ơi" riêng (voice_enroll.py --add TÊN --wake), so cả 0,6 s trước câu gọi: chủ nhà ≥0,65, người lạ ≤0,42
   max_wake_clips: 80
   trust_verified_wake: true   # câu gọi đã khớp giọng → không kiểm tra lại câu lệnh cùng lượt (giọng dẹo, câu ngắn hay bị chặn nhầm)
+  learn_wake: false           # tự thêm câu gọi khớp chắc (điểm ≥ ngưỡng + 0,10, có lệnh theo sau) vào mẫu, tối đa 30
+  learn_margin: 0.10
+  max_learned_wake: 30
   num_threads: 1
   allow_when_no_enrollment: true
 wake_word:
