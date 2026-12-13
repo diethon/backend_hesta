@@ -2,6 +2,7 @@ package com.hesta.backend.service.impl;
 
 
 
+import com.hesta.backend.dto.response.HomeSummaryResponse;
 import com.hesta.backend.entity.*;
 
 import com.hesta.backend.enums.*;
@@ -45,6 +46,8 @@ public class HomeServiceImpl implements HomeService {
     private final HomeRepository homeRepository;
 
     private final HomeMemberRepository homeMemberRepository;
+
+    private final InstallationContractRepository installationContractRepository;
 
     private final HomeInvitationRepository homeInvitationRepository;
 
@@ -544,13 +547,13 @@ public class HomeServiceImpl implements HomeService {
 
     @Transactional(readOnly = true)
 
-    public Object getUserHomes(UUID userId) {
+    public List<HomeSummaryResponse> getUserHomes(UUID userId) {
 
         if (userId != null && cacheService != null && cacheService.isReadThroughCacheEnabled()) {
-            Optional<List<Map<String, Object>>> cached = cacheService.get(
+            Optional<List<HomeSummaryResponse>> cached = cacheService.get(
                     HOMES_USER_NAMESPACE,
                     userId.toString(),
-                    new com.fasterxml.jackson.core.type.TypeReference<List<Map<String, Object>>>() {}
+                    new com.fasterxml.jackson.core.type.TypeReference<List<HomeSummaryResponse>>() {}
             );
             if (cached.isPresent()) {
                 return cached.get();
@@ -558,19 +561,21 @@ public class HomeServiceImpl implements HomeService {
         }
 
         List<HomeMember> memberships = homeMemberRepository.findByUserIdWithHomeOrderByJoinedAtDesc(userId);
+        List<UUID> activeHomeIds = memberships.stream()
+                .filter(member -> member.getStatus() == MemberStatus.ACTIVE)
+                .map(member -> member.getHome().getId())
+                .toList();
+        Set<UUID> cameraHomeIds = activeHomeIds.isEmpty()
+                ? Set.of() : installationContractRepository.findHomeIdsWithCamera(activeHomeIds);
 
-        List<Map<String, Object>> result = new ArrayList<>();
-
-        for (HomeMember m : memberships) {
-
-            Map<String, Object> homeItem = new HashMap<>();
-            homeItem.put("homeId", m.getHome().getId());
-            homeItem.put("homeName", m.getHome().getName());
-            homeItem.put("role", m.getRole().name());
-            homeItem.put("accessScope", m.getAccessScope() != null ? m.getAccessScope().name() : "ALL");
-            result.add(homeItem);
-
-        }
+        List<HomeSummaryResponse> result = memberships.stream()
+                .map(member -> new HomeSummaryResponse(
+                        member.getHome().getId(),
+                        member.getHome().getName(),
+                        member.getRole(),
+                        Objects.requireNonNullElse(member.getAccessScope(), AccessScope.ALL),
+                        cameraHomeIds.contains(member.getHome().getId())))
+                .toList();
 
         if (userId != null && cacheService != null && cacheService.isReadThroughCacheEnabled()) {
             cacheService.put(HOMES_USER_NAMESPACE, userId.toString(), result, HOMES_CACHE_TTL);
