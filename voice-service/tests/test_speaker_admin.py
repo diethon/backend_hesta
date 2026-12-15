@@ -106,6 +106,34 @@ def test_edge_job_timeout_reports(tmp_path):
     assert info["error"] == "timeout" and audio is None
 
 
+def test_hold_expires_and_releases(tmp_path):
+    s = _store(tmp_path)
+    assert not s.held()
+    s.hold(30)
+    assert s.held()
+    s.release()
+    assert not s.held()
+    s.hold(-1)                        # đã hết hạn
+    assert not s.held()
+
+
+def test_edge_ignores_wake_while_enrolling(tmp_path):
+    s = _store(tmp_path)
+    s.hold(30)
+    mic = FakeMic(_silence(0.3), _speech(1.5), _silence(0.6))
+    r = _runner(mic, ["Hesta bật đèn"], ["Hesta ơi bật đèn phòng khách"])
+    r.admin = s
+    r.step_idle()                     # câu gọi lọt vào giữa các bước thu mẫu → bỏ qua
+    assert r.client.sent == []
+
+    s.release()                       # đối chứng: hết thu mẫu thì cùng câu đó được xử lý
+    mic = FakeMic(_silence(0.3), _speech(1.5), _silence(0.6))
+    r = _runner(mic, ["Hesta bật đèn"], ["Hesta ơi bật đèn phòng khách"])
+    r.admin = s
+    r.step_idle()
+    assert r.client.sent == ["bật đèn phòng khách"]
+
+
 def test_edge_toggle_from_web(tmp_path):
     s = _store(tmp_path, enabled=False)
     r = _runner(FakeMic(), [], [])
@@ -211,11 +239,13 @@ def test_api_full_enrollment_then_test_and_remove(api):
         assert r.json()["ok"], r.json()
     assert client.get("/api/voice/speaker/session", params={"homeId": HOME, "name": "Đức"},
                       headers=OWNER).json() == {"enroll": [1, 2, 3], "wake": [1, 2, 3, 4, 5]}
+    assert store.held()                               # đang thu mẫu → edge tạm bỏ qua câu gọi
     r = client.post("/api/voice/speaker/enroll/finish", json={"homeId": HOME, "name": "Đức"}, headers=OWNER)
     body = r.json()
     assert r.status_code == 200 and body["clips"] == 3 and body["wakeClips"] == 5 and body["templates"] == 3
     assert body["selfScoreMin"] > 0.8 and ver.speakers == ["Đức"]
     assert store.session_status("Đức") == {"enroll": [], "wake": []}
+    assert not store.held()                           # lưu xong → nghe lệnh lại ngay
 
     t = client.post("/api/voice/speaker/test", json={"homeId": HOME}, headers=MEMBER).json()
     assert t["ok"] and t["accepted"] and t["speaker"] == "Đức"

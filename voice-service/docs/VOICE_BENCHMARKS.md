@@ -130,3 +130,40 @@ Hạn chế: lớp 1 dựa vào mẫu của từng người, nên giọng vùng 
 ## 8. Còn thiếu
 - Đo kích hoạt nhầm khi có tiếng nền (TV/nhạc, 10 phút trở lên).
 - Thêm người nói thật (đặc biệt người lạ gọi trực tiếp trước mic).
+
+## 6d. Thử thật với người lạ trên Pi (2026-12-15, mạng LAB 192.168.88.x)
+
+Cấu hình: CAM++ wake print, ngưỡng 0.55, đăng ký 3 câu dài + 5 "Hét ta ơi" qua web (mic Pi). Hồ sơ "duc": 66 câu gọi thu ngày 11/12.
+
+| Hạng mục | Kết quả |
+|---|---|
+| Người lạ gọi vào mic Pi (log) | bị từ chối, điểm 0.45 / 0.49 / 0.52 (ngưỡng 0.55) |
+| Người lạ "Thử giọng" trên web (trước khi đăng ký) | TB ≈ 0.45 (Đức báo) |
+| Chủ nhà gọi vào mic Pi | nhận, điểm 0.56 / 0.65 / 0.75 |
+| Tỉ lệ nhận sai (Đức tự đếm trên log) | ≈ 5 % |
+| Người lạ sau khi đăng ký qua web (thử ngay) | ≈ 0.85; chủ nhà vẫn nhận ≈ 0.65 |
+| Thời gian chấm giọng | 45–85 ms / câu gọi |
+
+Nhận xét: khoảng cách giữa người lạ cao nhất (0.52) và chủ nhà thấp nhất (0.56) chỉ ~0.04. Điểm 0.85 của giọng vừa đăng ký là do thu và thử trong cùng một phiên (cùng chỗ đứng, cùng giọng lúc đó), không so được với hồ sơ "duc" thu từ ngày khác.
+
+### 6d (tiếp). Sau khi Đức đăng ký lại "duc1" qua web (cùng phòng, 2026-12-15 12:19)
+
+| Lượt | Điểm (ngưỡng 0.55) |
+|---|---|
+| Đức 8 lần gọi | 0.71, 0.65, 0.73, 0.78, 0.74, 0.77, 0.80, 0.75 (min 0.65, TB 0.74) |
+| Bạn (người lạ) 4 lần có log | 0.60 (nhận nhầm), 0.58 (nhận nhầm, đã chạy lệnh "tắt đèn led"), 0.51 (từ chối), 0.56 (nhận nhầm) |
+| Các lần sau của bạn | không qua lớp 1 (DTW) → không log |
+
+Nhận xét: hồ sơ thu cùng phòng làm điểm người lạ cũng tăng (0.45–0.52 → 0.51–0.60). Ngưỡng 0.55 quá thấp cho phòng này; tách được ở ~0.62–0.64 nhưng biên với chủ nhà chỉ ~0.01–0.03.
+Lỗi tìm thấy: "Hét ta ơi" gọi lại trong lúc chờ lệnh không kiểm tra giọng → đã sửa (feature/voice-enroll-hold).
+
+### 6e. Test chuẩn 10 + 10 lần (2026-12-15 12:30–12:33, cùng vị trí, chỉ nói "Hét ta ơi")
+
+| Người | Qua lớp 1+2 (âm thanh) | Điểm giọng | Kết quả ở ngưỡng 0.55 | Ở ngưỡng 0.63 |
+|---|---|---|---|---|
+| Đức (10 lần) | 9/10 | 0.69, 0.70, 0.76, 0.84, 0.78, 0.71, 0.78, 0.72, 0.76 (min 0.69, TB 0.75) | 9 nhận | 9 nhận |
+| Người lạ (10 lần) | 5/10 (4 lần gọi + 1 gọi lại) | 0.48, 0.51, 0.59, 0.53 (gọi lại), 0.57 | 2 nhận nhầm (0.59, 0.57) | 0 nhận nhầm |
+
+- Biên tách: chủ nhà thấp nhất 0.69, người lạ cao nhất 0.59 → khoảng trống 0.10; chọn 0.63 (đã áp dụng trên Pi 12:34).
+- 5/10 lần người lạ không qua lớp 1 (mẫu DTW là giọng chủ nhà) → không log, không đánh thức.
+- Bản sửa "gọi lại cũng phải đúng giọng" chạy đúng: lần gọi lại 0.53 bị chặn và kết thúc phiên.
