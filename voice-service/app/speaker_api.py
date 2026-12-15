@@ -195,6 +195,7 @@ def build_router(get_stt: Callable[[], Any] | None = None) -> APIRouter:
     @router.get("/session")
     async def session(homeId: str, name: str, authorization: str | None = Header(None)):
         await require_role(authorization, homeId, owner=True)
+        get_store().hold()
         return get_store().session_status(name)
 
     @router.post("/capture")
@@ -206,7 +207,9 @@ def build_router(get_stt: Callable[[], Any] | None = None) -> APIRouter:
         prompts = {"enroll": ENROLL_PROMPTS, "wake": WAKE_PROMPTS}.get(req.kind)
         if prompts is None or not 1 <= req.index <= len(prompts):
             raise HTTPException(400, "Câu mẫu không hợp lệ")
+        get_store().hold()
         audio, ctx = await _capture(req.kind)
+        get_store().hold()
         err = check_clip(req.kind, audio, ctx)
         text = await asyncio.to_thread(_transcribe, audio[ctx:]) if not err else ""
         if not err and req.kind == "wake" and get_stt is not None and not wake_text_ok(text):
@@ -238,6 +241,7 @@ def build_router(get_stt: Callable[[], Any] | None = None) -> APIRouter:
             scores = [v.verify_wake(w).scores.get(name, 0.0) for w in wake]
             n_tpl = store.install_templates(name, segs)
             store.clear_session(name)
+            store.release()
             return {"ok": True, "name": name, "clips": len(enroll), "wakeClips": n_wake,
                     "templates": n_tpl, "selfScoreMin": round(min(scores), 3),
                     "threshold": v.config.wake_print_threshold}
@@ -251,6 +255,7 @@ def build_router(get_stt: Callable[[], Any] | None = None) -> APIRouter:
     async def cancel(homeId: str, name: str, authorization: str | None = Header(None)):
         await require_role(authorization, homeId, owner=True)
         get_store().clear_session(name)
+        get_store().release()
         return {"ok": True}
 
     @router.delete("/people/{name}")

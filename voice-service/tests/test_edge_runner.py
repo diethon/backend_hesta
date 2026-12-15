@@ -281,6 +281,28 @@ def test_build_configs_template_defaults():
     assert c["template"].templates_dir == "wake_templates"
 
 
+class _SeqTemplate(FakeTemplate):
+    def check(self, audio):
+        from app.wake_template import TemplateMatch
+        self.calls += 1
+        if len(audio) / 16000 > 1.2:   # đoạn lệnh dài → không phải wake
+            return None
+        return TemplateMatch(score=5.0, template="t", end_sample=len(audio))
+
+
+@pytest.mark.parametrize("second_ok, played, sent", [
+    (True, [b"READY", b"READY", b"RESP"], ["bật đèn"]),
+    (False, [b"READY"], []),          # người lạ chen "Hét ta ơi" vào phiên → kết thúc, không nhận lệnh
+])
+def test_rewake_during_listen_checks_speaker(second_ok, played, sent):
+    mic = FakeMic(_speech(0.7), _silence(0.6), _speech(0.7), _silence(0.6),
+                  _speech(1.2), _silence(0.6))
+    r = _template_runner(mic, ["hét ta ơi", "hectai", "bật đèn"], _SeqTemplate())
+    r.speaker = FakeSpeaker([True, second_ok, True])
+    r.step_idle()
+    assert r.player.played == played and r.client.sent == sent
+
+
 def test_template_rewake_during_listen_replays_ready():
     # "Hesta ơi" → (đáp) → "Hesta ơi" lần nữa khi đang chờ lệnh → đáp lại → lệnh
     mic = FakeMic(_speech(0.7), _silence(0.6), _speech(0.7), _silence(0.6),

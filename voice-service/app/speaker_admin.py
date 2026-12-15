@@ -5,6 +5,7 @@ Server (FastAPI) và edge (giữ mic) là hai tiến trình trên cùng Pi, trao
   speaker_jobs/req_<id>.json       server yêu cầu edge thu 1 câu
   speaker_jobs/res_<id>.json/.wav  edge trả kết quả
   speaker_jobs/edge_alive          edge chạm file định kỳ (server biết edge đang chạy)
+  speaker_jobs/enroll_hold         đang thu mẫu trên web → edge tạm bỏ qua câu gọi
   speaker_enroll/<slug>/           các câu đã thu của phiên đăng ký đang làm dở
 Mẫu "Hét ta ơi" của người mới được chép vào <wake_templates>/enrolled/ để lớp 1 (DTW) nhận ra họ.
 """
@@ -35,6 +36,7 @@ ENROLL_PROMPTS = [
     "Xin chào, tôi là chủ nhà, hãy ghi nhớ giọng nói của tôi.",
 ]
 WAKE_PROMPTS = ["Hét ta ơi"] * 5
+HOLD_S = 60.0          # giữ tạm ngừng tới 60 s sau thao tác thu mẫu cuối
 MIN_ENROLL_OK = 2          # tối thiểu câu dài hợp lệ để tạo mẫu giọng
 MIN_WAKE_OK = 4            # tối thiểu câu "Hét ta ơi" hợp lệ
 TEMPLATES_PER_PERSON = 3   # số mẫu DTW lớp 1 thêm cho mỗi người
@@ -121,6 +123,22 @@ class SpeakerAdminStore:
 
     def edge_online(self, max_age_s: float = 8.0) -> bool:
         return time.time() - _mtime(self.heartbeat_path) <= max_age_s
+
+    # ---- tạm ngừng nghe lệnh khi đang thu mẫu ----
+    @property
+    def hold_path(self) -> Path:
+        return self.jobs_dir / "enroll_hold"
+
+    def hold(self, seconds: float = HOLD_S) -> None:
+        """Đang thu mẫu trên web: edge bỏ qua câu gọi giữa các bước (tránh lọt lệnh của người đang đăng ký)."""
+        _write_json(self.hold_path, {"until": time.time() + seconds})
+
+    def release(self) -> None:
+        self.hold_path.unlink(missing_ok=True)
+
+    def held(self) -> bool:
+        data = _read_json(self.hold_path) if self.hold_path.exists() else None
+        return bool(data) and float(data.get("until", 0)) > time.time()
 
     # ---- yêu cầu thu âm (phía server) ----
     def submit(self, kind: str, start_timeout_s: float | None = None, max_len_s: float | None = None) -> str:
