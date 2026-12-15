@@ -792,6 +792,8 @@ class EdgeRunner:
                     stt_ms = (time.perf_counter() - t0) * 1000
                     vm = self.verifier.match(text)
                     if vm is not None and not vm.remainder.strip():
+                        if not self._rewake_speaker_ok(audio):
+                            return
                         rewakes += 1
                         logger.info("⚡ Gọi lại wake word khi đang chờ lệnh ('%s') — đáp lại", text)
                         self.play(self.ready_audio())
@@ -809,6 +811,8 @@ class EdgeRunner:
                 if m is not None:
                     rest = audio[m.end_sample:]
                     if len(rest) / self.gate_cfg.sample_rate < self.cfg.one_shot_min_extra_s:
+                        if not self._rewake_speaker_ok(audio):
+                            return
                         rewakes += 1
                         logger.info("⚡ Gọi lại wake word khi đang chờ lệnh — đáp lại")
                         self.play(self.ready_audio())
@@ -833,6 +837,13 @@ class EdgeRunner:
             self._save_command(audio, text, resp, stt_ms)
             if not resp or not resp.get("needsFollowUp"):
                 return
+
+    def _rewake_speaker_ok(self, audio: np.ndarray) -> bool:
+        """Gọi lại wake word trong lúc chờ lệnh cũng phải đúng giọng (người khác không chen vào phiên)."""
+        if self.speaker is None or self.speaker_ok_wake(audio):
+            return True
+        logger.info("⛔ Gọi lại bởi giọng không thuộc người đã đăng ký — kết thúc phiên")
+        return False
 
     def _detect_template(self, audio: np.ndarray) -> bool:
         """Engine 'template': MFCC+DTW. Xử lý luôn lệnh liền câu. True nếu đã wake."""
@@ -889,6 +900,9 @@ class EdgeRunner:
             self.run_admin_job(job)
             return
         if audio is None:
+            return
+        if self.admin is not None and self.admin.held():
+            logger.info("⏸ Đang thu mẫu giọng trên web — bỏ qua câu gọi")
             return
         if self.template is not None:
             with cpu_affinity(self.cfg.wake_cpu_cores):
