@@ -282,6 +282,8 @@ def build_router(get_stt: Callable[[], Any] | None = None) -> APIRouter:
             return {"ok": False, "error": "Chưa có ai đăng ký giọng."}
         r = await asyncio.to_thread(v.verify_wake, audio)
         thr = v.config.wake_print_threshold if v.has_wake_prints() else v.config.wake_threshold
+        logger.info("🔐 Web thử giọng: %s (điểm %.2f, ngưỡng %.2f) — %s", r.speaker or "KHÔNG KHỚP", r.score, thr,
+                    ", ".join(f"{k} {s:.2f}" for k, s in sorted(r.scores.items(), key=lambda x: -x[1])))
         return {"ok": True, "accepted": r.accepted, "speaker": r.speaker, "score": round(r.score, 3),
                 "threshold": thr, "scores": {k: round(s, 3) for k, s in r.scores.items()}}
 
