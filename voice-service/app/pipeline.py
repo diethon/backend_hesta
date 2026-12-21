@@ -65,6 +65,7 @@ DEVICE_TYPE_VI = {
     "led_rgb": "đèn RGB",
     "socket": "ổ cắm",
     "tv": "tivi",
+    "computer": "máy tính",
     "scene": "kịch bản",
     "all": "thiết bị",
 }

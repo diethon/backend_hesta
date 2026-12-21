@@ -772,6 +772,16 @@
     },
     {
       "action": "TURN_ON",
+      "device_type": "computer",
+      "patterns": ["bật máy tính", "mở máy tính", "khởi động máy tính", "bật máy vi tính", "bật pc", "mở pc", "bật máy tính lên", "bật máy tính phòng ngủ của con"]
+    },
+    {
+      "action": "TURN_OFF",
+      "device_type": "computer",
+      "patterns": ["tắt máy tính", "tắt máy vi tính", "tắt pc", "tắt máy tính đi", "tắt máy tính phòng ngủ của con"]
+    },
+    {
+      "action": "TURN_ON",
       "device_type": "socket",
       "patterns": [
         "bật ổ cắm",
