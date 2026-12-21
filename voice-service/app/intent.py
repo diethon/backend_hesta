@@ -687,11 +687,12 @@ _NATURAL_SCENE_TRIGGERS: list[tuple[re.Pattern, str, list[str]]] = [
 ]
 
 # Danh từ thiết bị / chức năng KHÔNG được hỗ trợ trong hệ thống Smart Home HESTA
+# ("máy tính" đã bỏ khỏi đây: DB có loại COMPUTER, xem _EXPLICIT_DEVICE_GROUPS)
 # Giúp chặn ngay từ đầu thay vì để fuzzy matching đoán bừa sang điều hòa / đèn!
 _UNSUPPORTED_DOMAIN_RE = re.compile(
     r"\b(?:tu\s+lanh|may\s+giat|may\s+say|lo\s+vi\s+song|noi\s+com|bep\s+tu|bep\s+ga|"
     r"may\s+rua\s+bat|may\s+rua\s+chen|may\s+hut\s+bui|robot\s+hut\s+bui|may\s+loc\s+khong\s+khi|"
-    r"may\s+loc\s+nuoc|ban\s+la|ban\s+ui|may\s+in|may\s+tinh|dien\s+thoai|"
+    r"may\s+loc\s+nuoc|ban\s+la|ban\s+ui|may\s+in|dien\s+thoai|"
     r"mo\s+nhac|bat\s+nhac|phat\s+nhac|nghe\s+nhac|youtube|facebook|zalo|tiktok|google|"
     r"thoi\s+tiet|may\s+gio|bao\s+thuc|nhac\s+nho|goi\s+dien|nhan\s+tin|an\s+gi|uong\s+gi)\b",
     re.IGNORECASE,
@@ -702,7 +703,7 @@ _UNSUPPORTED_DOMAIN_RE = re.compile(
 _SMART_HOME_SIGNAL_RE = re.compile(
     r"\b(?:bat|mo|tat|dong|dung|ngung|chinh|dat|tang|giam|doi|chuyen|keo|ha|nang|khoa|"
     r"den|bong\s+den|anh\s+sang|quat|dieu\s+hoa|may\s+lanh|rem|man|cong|cua|bom|"
-    r"tivi|ti\s+vi|tv|led|rgb|o\s+cam|binh\s+nong\s+lanh|nuoc\s+nong|thiet\s+bi|"
+    r"tivi|ti\s+vi|tv|led|rgb|o\s+cam|binh\s+nong\s+lanh|nuoc\s+nong|thiet\s+bi|may\s+tinh|may\s+vi\s+tinh|pc|"
     r"ca\s+nha|toan\s+bo|tat\s+ca|nhiet\s+do|do\s+sang|mau|"
     r"kich\s+ban|ngu\s+canh|che\s+do)\b",
     re.IGNORECASE,
@@ -721,6 +722,8 @@ _EXPLICIT_DEVICE_GROUPS: list[tuple[re.Pattern, set[str]]] = [
     (re.compile(r"\b(?:binh\s+nong\s+lanh|may\s+nuoc\s+nong|binh\s+nuoc\s+nong)\b"), {"water_heater"}),
     (re.compile(r"\bo\s+cam\b"), {"socket"}),
     (re.compile(r"\b(?:tivi|ti\s+vi|tv)\b"), {"tv", "light"}),
+    # "tắt máy tính phòng con" từng bị rơi về đèn phòng con: máy tính phải là loại riêng
+    (re.compile(r"\b(?:may\s+tinh|may\s+vi\s+tinh|pc)\b"), {"computer"}),
 ]
 
 

@@ -147,6 +147,7 @@ class DispatchBatchResult:
                 "led_rgb": "đèn RGB",
                 "socket": "ổ cắm",
                 "tv": "tivi",
+                "computer": "máy tính",
                 "all": "thiết bị",
             }.get(device_type, device_type)
 

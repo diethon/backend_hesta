@@ -45,6 +45,7 @@ _TYPE_NOUNS = {
     "quat": "fan", "den": "light", "dieu hoa": "air_conditioner", "may lanh": "air_conditioner",
     "tivi": "tv", "ti vi": "tv", "tv": "tv", "rem": "curtain", "rem cua": "curtain",
     "cua cuon": "gate", "cong": "gate", "o cam": "socket", "may bom": "water_pump",
+    "may tinh": "computer", "may vi tinh": "computer", "pc": "computer",
 }
 
 
