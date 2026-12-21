@@ -167,3 +167,34 @@ Lỗi tìm thấy: "Hét ta ơi" gọi lại trong lúc chờ lệnh không ki�
 - Biên tách: chủ nhà thấp nhất 0.69, người lạ cao nhất 0.59 → khoảng trống 0.10; chọn 0.63 (đã áp dụng trên Pi 12:34).
 - 5/10 lần người lạ không qua lớp 1 (mẫu DTW là giọng chủ nhà) → không log, không đánh thức.
 - Bản sửa "gọi lại cũng phải đúng giọng" chạy đúng: lần gọi lại 0.53 bị chặn và kết thúc phiên.
+
+### 6f. Thử thực địa 5 người nam miền Trung (2026-12-21, mic Pi, chấm offline)
+Người: toan (Quảng Bình), phong (Quảng Trị), quan (Quảng Nam), viet (Kon Tum), duc2 (Đức, Huế). Mỗi người 3 câu dài + 30 lần "Hét ta ơi" thu gần, yên tĩnh. Mỗi người lần lượt làm chủ nhà: mẫu = 3 câu dài + 5 câu gọi đầu (như đăng ký web), chấm 25 câu gọi còn lại của họ; người lạ = 30 câu gọi của mỗi người khác (120/chủ nhà). Chỉ chấm lớp xác thực giọng (CAM++), không qua lớp 1–2 của wake. Script `scripts/score_field_test.py --skip cmd,wake,background`, dữ liệu D:\hesta_voice_data\field_20261221.
+
+| Ngưỡng | Nhận chủ nhà | Người lạ lọt |
+|---|---|---|
+| 0,63 (đang dùng) | 125/125 (100%) | 21/600 (3,5%) |
+| 0,65 | 125/125 | 7/600 (1,2%) |
+| 0,68 | 123/125 (98,4%) | 4/600 (0,7%) |
+| 0,70 | 121/125 (96,8%) | 1/600 (0,2%) |
+
+EER 0,8% tại ngưỡng 0,672. Điểm chủ nhà thấp nhất 0,659, trung vị 0,848; người lạ cao nhất 0,744, trung vị 0,481.
+Lọt ở 0,63 tập trung vào 1 cặp: viet giả làm chủ nhà toan 13/30 lần; còn lại phong↔duc2 5, duc2←quan/toan 2, viet←toan 1.
+
+### 9. Thử thực địa 5 người nam miền Trung — nghe và hiểu lệnh (2026-12-21, mic Pi, chấm offline)
+429 câu lệnh (5 người × 43 lệnh × 2 điều kiện, bỏ 1 câu thu lỗi): c1 gần ~50 cm yên tĩnh, c2 xa ~2 m có TV. Đề cố định + đáp án viết tay (`scripts/field_test_spec.py`), thiết bị nhà 37fd02b2, chấm bằng `scripts/score_field_test.py` (đã sửa lỗi hẹn giờ dồn giữa các câu khi chấm). Dữ liệu và báo cáo: D:\hesta_voice_data\field_20261221\report_cmd.
+Mốc chữ gốc (đúng câu mẫu, không qua STT): 410/429 (95,6%).
+
+| Cấu hình | WER | Câu có lỗi từ | Lỗi từ nhưng vẫn đúng lệnh | Đúng lệnh | Sai lệnh |
+|---|---|---|---|---|---|
+| A0 model gốc, tắt fuzzy | 17,6% | 234/429 (54,5%) | 146/234 (62,4%) | 327/429 (76,2%) | 102 (23,8%) |
+| A model gốc, bật fuzzy | 17,6% | 234/429 (54,5%) | 170/234 (72,6%) | 351/429 (81,8%) | 78 (18,2%) |
+| C0 fine-tune, tắt fuzzy | 9,0% | 136/429 (31,7%) | 98/136 (72,1%) | 377/429 (87,9%) | 52 (12,1%) |
+| C fine-tune, bật fuzzy (đang chạy trên Pi) | 9,0% | 136/429 (31,7%) | 104/136 (76,5%) | 383/429 (89,3%) | 46 (10,7%) |
+
+4 người model chưa từng nghe (343 câu): A0 76,4% → A 81,6% → C0 88,3% → C 89,2%. Đức (đã có trong dữ liệu train, 86 câu): 75,6% → 82,6% → 86,0% → 89,5%.
+Theo tỉnh (A0 → C): Huế 75,6→89,5; Kon Tum 88,4→90,7; Quảng Bình 72,9→85,9; Quảng Nam 61,6→89,5; Quảng Trị 82,6→90,7 (%). Gần 75,2→90,2; xa có TV 77,2→88,4.
+Fine-tune kém hơn gốc ở: "chạy kịch bản Về nhà" nghe thành "trái/trả/tắt…" (5 câu, 1 câu thành TẮT kịch bản); "độ ẩm" → "độ sáng" (5); "hay đóng" → "hãy đóng" (hỏi cửa cuốn). Lỗi hiểu lệnh còn lại: "bật máy tính" (10/10), câu "răng… rứa" (9).
+
+### 10. Wake word "Hét ta ơi" — 5 người miền Trung (2026-12-21, chấm offline đủ 3 lớp, lớp 2 dùng model fine-tune)
+150 câu gọi (30/người). Chưa đăng ký (chỉ mẫu DTW có sẵn): duc2 30/30, phong 30/30, quan 29/30, viet 24/30, toan 21/30 → 134/150 (89,3%). Sau khi thêm 3 mẫu từ 5 câu gọi đầu của chính người đó: 125/125 (100%) trên 25 câu còn lại mỗi người.

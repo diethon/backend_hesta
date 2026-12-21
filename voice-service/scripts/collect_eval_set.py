@@ -10,6 +10,11 @@ bật nhầm khi có tiếng ồn, và xác thực giọng người nói.
     python scripts/collect_eval_set.py --speaker duc --region Bac --only wake
     # thu nền liên tục (TV, nhạc, nói chuyện, quạt...) để đo bật nhầm mỗi giờ
     python scripts/collect_eval_set.py --background tv --minutes 10
+    # thử thực địa (đề cố định 43 lệnh có đáp án, scripts/field_test_spec.py):
+    #   lượt 1 — gần, yên tĩnh: 3 câu đăng ký + 30 lần "Hét ta ơi" + 43 lệnh
+    python scripts/collect_eval_set.py --speaker hue2 --region Trung --province Hue --only field
+    #   lượt 2 — xa ~2 m, có TV/nhạc: 43 lệnh
+    python scripts/collect_eval_set.py --speaker hue2 --region Trung --province Hue --only field2
 
 File: recordings/eval_set/<speaker>/<phần>_<số>.wav + meta.jsonl (gitignore — giọng người dùng).
 Không gửi lệnh nào tới thiết bị: chỉ thu âm.
@@ -191,8 +196,23 @@ MULTI_PHRASES = [
 ]
 
 
+FIELD_ENROLL = [   # giống trình thu "Thêm giọng" trên web (app/speaker_admin.py)
+    "Hôm nay trời khá đẹp, tôi định ra ngoài đi dạo một lát.",
+    "Ngôi nhà này có ba phòng ngủ, một phòng khách và một gian bếp nhỏ.",
+    "Xin chào, tôi là chủ nhà, hãy ghi nhớ giọng nói của tôi.",
+]
+FIELD_WAKES = 30
+
+
 def prompts(speaker: str, only: str) -> list[dict]:
     items: list[dict] = []
+    if only in ("field", "field2"):
+        from field_test_spec import FIELD_COMMANDS
+        if only == "field":
+            items += [{"part": "enroll", "text": t} for t in FIELD_ENROLL]
+            items += [{"part": "wake", "text": "Hét ta ơi"} for _ in range(FIELD_WAKES)]
+        part = "fcmd" if only == "field" else "fcmd2"
+        return items + [{"part": part, "case_id": c["id"], "text": c["text"]} for c in FIELD_COMMANDS]
     if only in ("multi", "multi_full"):
         if only == "multi_full":
             items += [{"part": "enroll", "text": t} for t in ENROLL_PHRASES]
@@ -251,7 +271,8 @@ def _trim(audio: np.ndarray, sr: int = 16000, keep_ms: int = 300) -> np.ndarray:
     return audio[a * f: b * f]
 
 
-def record_speaker(cfgs, speaker: str, region: str, only: str, redo: set[str] | None = None) -> None:
+def record_speaker(cfgs, speaker: str, region: str, only: str, redo: set[str] | None = None,
+                   province: str = "") -> None:
     from app.mic_input import MicStream
 
     mic = MicStream(cfgs["mic"])
@@ -264,6 +285,12 @@ def record_speaker(cfgs, speaker: str, region: str, only: str, redo: set[str] | 
     redo = {r if r.endswith(".wav") else r + ".wav" for r in (redo or set())}
     done -= redo
     items = prompts(speaker, only)
+    if redo:   # --redo fcmd2_05 cần biết đang ở lượt nào
+        parts = {r.rsplit("_", 1)[0] for r in redo}
+        if parts & {"fcmd", "fcmd2"}:
+            items = prompts(speaker, "field2" if "fcmd2" in parts else "field")
+        elif any(f.startswith("fcmd_") for f in done):   # câu đăng ký / "Hét ta ơi" của bộ thử thực địa
+            items = prompts(speaker, "field")
     counters: dict[str, int] = {}
     todo = []
     for it in items:
@@ -293,7 +320,8 @@ def record_speaker(cfgs, speaker: str, region: str, only: str, redo: set[str] | 
                 note = "  (hơi nhỏ, lần sau nói to hơn chút)" if peak < 1500 else ""
                 _save_wav(out / it["file"], audio)
                 rec = {k: it[k] for k in ("file", "part", "text") if k in it}
-                rec.update({"speaker": speaker, "region": region, "case_id": it.get("case_id"),
+                rec.update({"speaker": speaker, "region": region, "province": province,
+                            "case_id": it.get("case_id"),
                             "duration": round(len(audio) / 16000, 2), "peak": peak,
                             "time": time.strftime("%Y-%m-%d %H:%M:%S")})
                 old = meta_path.read_text(encoding="utf-8").splitlines() if meta_path.exists() else []
@@ -330,9 +358,10 @@ def main() -> None:
     ap.add_argument("--config", default=str(ROOT / "config" / "voice_config.yaml"))
     ap.add_argument("--speaker", help="tên ngắn không dấu, VD: duc")
     ap.add_argument("--region", choices=REGIONS)
-    ap.add_argument("--only", default="", choices=["", "enroll", "wake", "cmd", "names", "multi", "multi_full"],
+    ap.add_argument("--only", default="", choices=["", "enroll", "wake", "cmd", "names", "multi", "multi_full", "field", "field2"],
                     help="multi_full = câu đăng ký + Hét ta ơi + 51 lệnh nhiều thiết bị/kịch bản")
     ap.add_argument("--redo", default="", help="thu lại các file, VD: names_04,cmd_30")
+    ap.add_argument("--province", default="", help="tỉnh/thành quê người nói, VD: Hue, QuangBinh")
     ap.add_argument("--background", help="nhãn tiếng nền, VD: tv, nhac, quat, noichuyen")
     ap.add_argument("--minutes", type=float, default=10.0)
     ap.add_argument("--list", action="store_true", help="chỉ in danh sách câu")
@@ -354,7 +383,7 @@ def main() -> None:
             print(f"{it['part']:6s} «{it['text']}»")
         return
     redo = {r.strip() for r in args.redo.split(",") if r.strip()}
-    record_speaker(cfgs, args.speaker, args.region, args.only if not redo else "", redo)
+    record_speaker(cfgs, args.speaker, args.region, args.only if not redo else "", redo, province=args.province)
 
 
 if __name__ == "__main__":

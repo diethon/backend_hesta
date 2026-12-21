@@ -1018,6 +1018,9 @@ def build_configs(raw: dict) -> dict:
     edge_cfg = _dataclass_from(EdgeConfig, edge_raw)
     if not edge_cfg.home_id:
         edge_cfg.home_id = os.environ.get("HESTA_HOME_ID", "")
+    if not edge_cfg.home_id:
+        logger.warning("⚠️ Chưa đặt HESTA_HOME_ID — lệnh giọng nói sẽ tìm thiết bị của MỌI nhà trong hệ thống. "
+                       "Đặt HESTA_HOME_ID trong .env của Pi để chỉ điều khiển nhà này.")
     if not edge_cfg.user_id:
         edge_cfg.user_id = os.environ.get("HESTA_USER_ID", "")
     wake_cfg = _dataclass_from(WakeWordConfig, wake_raw)
