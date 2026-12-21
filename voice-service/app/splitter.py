@@ -82,7 +82,7 @@ DEVICE_KEYWORDS = [
     "máy lạnh", "điều hòa", "máy bơm nước", "máy bơm",
     "rèm cửa", "màn cửa", "rèm",
     "cửa cuốn", "cửa cuống", "cửa gara", "cửa garage", "cửa chính", "cửa sổ", "cửa", "cổng",
-    "ổ cắm", "tivi", "ti vi", "tv", "fan", "led", "rgb",
+    "ổ cắm", "tivi", "ti vi", "tv", "máy tính", "máy vi tính", "fan", "led", "rgb",
     "thiết bị",
 ]
 

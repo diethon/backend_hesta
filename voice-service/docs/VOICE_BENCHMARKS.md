@@ -198,3 +198,56 @@ Fine-tune kém hơn gốc ở: "chạy kịch bản Về nhà" nghe thành "trá
 
 ### 10. Wake word "Hét ta ơi" — 5 người miền Trung (2026-12-21, chấm offline đủ 3 lớp, lớp 2 dùng model fine-tune)
 150 câu gọi (30/người). Chưa đăng ký (chỉ mẫu DTW có sẵn): duc2 30/30, phong 30/30, quan 29/30, viet 24/30, toan 21/30 → 134/150 (89,3%). Sau khi thêm 3 mẫu từ 5 câu gọi đầu của chính người đó: 125/125 (100%) trên 25 câu còn lại mỗi người.
+
+### 11. VN-SLU test đầy đủ (2026-12-21, laptop, chấm offline)
+Toàn bộ phần test chuẩn của VN-SLU: 2 401 câu, 3,27 giờ, 33 580 từ (model fine-tune đã học phần train + dev 14 920 câu, KHÔNG có test). Script `scripts/eval_vnslu.py`, kết quả D:\hesta_voice_data\train\results\vnslu_test_full.json. (Mục 4 cũ chỉ đo 600 câu lấy mẫu.)
+
+| Model | WER | Câu có lỗi từ | RTF |
+|---|---|---|---|
+| Gốc | 13,40% (4 499/33 580 từ) | 1 576/2 401 (65,6%) | 0,032 |
+| Fine-tune (đang chạy trên Pi) | 6,27% (2 107/33 580) | 939/2 401 (39,1%) | 0,033 |
+
+Hiểu lệnh trên VN-SLU (`scripts/eval_vnslu_nlu.py`, đáp án = hành động hệ thống làm với chữ gốc, nhà mẫu 37fd02b2): chữ gốc chỉ thực hiện được 49/2 401 câu vì VN-SLU nói về thiết bị nhà mẫu không có. Trên 49 câu đó: gốc 38/49, gốc + fuzzy 38/49, fine-tune 42/49, fine-tune + fuzzy 42/49. Mẫu quá nhỏ — số "hiểu đúng lệnh" lấy từ thử thực địa (mục 9), VN-SLU chỉ dùng cho WER.
+
+### 12. Thử thực địa 429 câu — chấm lại sau khi sửa phần hiểu lệnh (2026-12-21 tối)
+Cùng 429 file ghi âm của mục 9, cùng 2 model STT (WER không đổi: gốc 17,6%, fine-tune 9,0%). Chỉ sửa phần hiểu lệnh / sửa chữ, áp dụng chung cho mọi cấu hình:
+- Thêm loại thiết bị Máy tính (COMPUTER): trước đó "bật máy tính" bị chặn là ngoài phạm vi, và "tắt máy tính phòng con" tắt nhầm đèn phòng con.
+- "trái/trả/tra kịch bản" → "chạy kịch bản" (trước bị hiểu là TẮT kịch bản).
+- "đang mở hãy/ai/hai đóng" → "đang mở hay đóng".
+- Tiếng miền Trung "răng … rứa", và mẫu "<thiết bị> còn sáng, tắt đi".
+- KHÔNG sửa "độ sáng" → "độ ẩm" (nhà có cảm biến ánh sáng; sửa vậy chỉ để đẹp số).
+Script: scripts/score_field_test.py; kết quả D:\hesta_voice_data\field_20261221\report_cmd_fix\, log score_cmd3_fix.log. pytest 640 passed.
+
+| Cấu hình | Đúng lệnh (trước sửa → sau sửa) | Sai lệnh sau sửa | Trong đó làm sai/thừa thiết bị |
+|---|---|---|---|
+| Chữ đúng (trần NLU) | 410/429 → 429/429 (100%) | 0 | 0 |
+| Gốc (A0) | 76,2% → 344/429 (80,2%) | 85 (19,8%) | 20 (4,7%) |
+| Gốc + fuzzy (A) | 81,8% → 368/429 (85,8%) | 61 | – |
+| Fine-tune (C0) | 87,9% → 408/429 (95,1%) | 21 | – |
+| Fine-tune + fuzzy (C, đang chạy) | 89,3% → 414/429 (96,5%) | 15 (3,5%) | 8 (1,9%) |
+
+4 người chưa nghe (343 câu): gốc 80,8% → fine-tune + fuzzy 96,5%. Gần/yên tĩnh 97,2%, xa 2 m + TV 95,8%.
+Theo tỉnh (gốc → fine-tune + fuzzy): Huế 77,9→96,5; Quảng Trị 87,2→98,8; Quảng Nam 65,1→96,5; Quảng Bình 76,5→92,9; Kon Tum 94,2→97,7.
+15 câu còn sai: 5 "độ ẩm"→"độ sáng" (không làm gì), 7 nghe nhầm bật/tắt, khách/bếp, "sau 10"→"sáu mươi", 1 "tắt kịch bản" thật, 2 "răng…rứa" STT mất chữ.
+
+### 13. Giọng nữ Huế (hue1) — lỗi từ, 2026-12-21
+51 câu lệnh ghép (bộ "multi"), thu bằng mic Pi ngày 11/12, 327 từ, giọng chưa có trong dữ liệu fine-tune. Chỉ có lỗi từ (bộ này không theo đề 43 lệnh nên không chấm đúng lệnh). Script tạm: scratchpad hue1_wer.py (cùng `edits/norm` của compare_stt_models).
+| Model | WER | Câu có lỗi từ |
+|---|---|---|
+| Gốc | 13,76% | 19/51 |
+| Fine-tune | 11,62% | 14/51 |
+Mức cải thiện nhỏ hơn nhiều so với 5 giọng nam (17,6 → 9,0%). Mẫu rất nhỏ (1 người, 327 từ) nên chỉ là tín hiệu, không kết luận được.
+
+### 14. Giọng tổng hợp ElevenLabs — 43 lệnh × 10 giọng (2026-12-21)
+Giọng AI (model eleven_v4, PCM 16 kHz, không qua loa/mic): Bắc 2 nam + 2 nữ, Trung 1 nam + 2 nữ, Nam 2 nam + 1 nữ. 430 câu, 13,4 phút. Cùng đề 43 lệnh + đáp án viết tay, cùng code đã sửa ở mục 12. Dữ liệu D:\hesta_voice_data\tts_eval (script tạo: scratchpad gen_tts.py; voice_id trong meta.jsonl). Chấm: score_field_test.py --root D:/hesta_voice_data/tts_eval.
+**Giọng AI rõ hơn người thật → số đẹp hơn thực tế; chỉ dùng để xem độ phủ giới tính/vùng miền, không gộp với số người thật.**
+
+| Cấu hình | WER | Câu có lỗi từ | Đúng lệnh | Làm sai thiết bị |
+|---|---|---|---|---|
+| Gốc | 8,3% | 118/430 | 371/430 (86,3%) | 22 |
+| Gốc + fuzzy | 8,3% | – | 382/430 (88,8%) | – |
+| Fine-tune | 5,8% | 84/430 | 421/430 (97,9%) | – |
+| Fine-tune + fuzzy | 5,8% | – | 423/430 (98,4%) | 0 |
+
+Theo nhóm (gốc → fine-tune + fuzzy): Bắc nam 84,9→97,7; Bắc nữ 86,0→97,7; Trung nam 88,4→100; Trung nữ 84,9→97,7; Nam nam 88,4→100; Nam nữ 86,0→97,7. Nam và nữ như nhau.
+7 câu còn sai: 6 là "rứa" bị nghe thành "dứa/rửa" (giọng AI Bắc/Nam đọc từ địa phương miền Trung), 1 "độ ẩm" → "độ sáng". Cả 7 đều "không làm gì".
