@@ -162,6 +162,16 @@ def cluster_timestamps_by_habit(
 
     return stable_clusters
 
+def ping_db(db_url: Optional[str] = None) -> None:
+    """Raises when the database cannot be reached; a wrong DATABASE_URL otherwise only shows up on train/generate."""
+    conn = psycopg2.connect(db_url or settings.DATABASE_URL, connect_timeout=5)
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT 1")
+    finally:
+        conn.close()
+
+
 def load_events_from_db(
     db_url: Optional[str] = None,
     home_id: Optional[str] = None,

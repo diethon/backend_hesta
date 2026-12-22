@@ -120,6 +120,7 @@ public class AnomalyNotificationListener {
             case FIRE_DETECTED -> escalationPrefix + "Cảnh báo phát hiện lửa!";
             case HIGH_TEMPERATURE -> escalationPrefix + (severity == SeverityLevel.CRITICAL ? "Cảnh báo nhiệt độ cực hạn!" : "Cảnh báo nhiệt độ cao!");
             case SENSOR_OFFLINE -> "Cảnh báo cảm biến mất kết nối!";
+            case DEVICE_RUNTIME_EXCEEDED -> "Thiết bị chạy quá lâu!";
         };
     }
 
@@ -145,6 +146,11 @@ public class AnomalyNotificationListener {
         if (event.anomalyType() == AnomalyType.SENSOR_OFFLINE) {
             return String.format("Cảm biến an toàn [%s] tại [%s] đã ngừng gửi tín hiệu trong hơn 5 phút. Vui lòng kiểm tra nguồn điện và kết nối.",
                     devName, roomName);
+        }
+
+        if (event.anomalyType() == AnomalyType.DEVICE_RUNTIME_EXCEEDED) {
+            return String.format("[%s] tại [%s] đã bật liên tục %s (giới hạn %s). Hãy kiểm tra và tắt nếu không cần dùng.",
+                    devName, roomName, event.currentValue(), event.expectedRange());
         }
 
         String curVal = event.currentValue() != null ? event.currentValue() : "vượt ngưỡng";

@@ -436,3 +436,13 @@ class TestDispatchBatchResultMessages:
         assert res.success is False
         assert res.status_code == 404
         assert res.error_code == "ACCESS_DENIED"
+
+
+def test_summary_uses_device_own_name_when_called_by_name():
+    # LED RGB đặt tên "quạt": người dùng nói "bật quạt phòng ngủ" → trả lời bằng tên, không "đèn LED RGB"
+    batch = DispatchBatchResult(total_devices=1, successful_count=1, failed_count=0)
+    msg = batch.summary_message("TURN_ON", "led_rgb", "phòng ngủ", name_override="quạt")
+    assert msg == "Đã bật quạt phòng ngủ"
+    off = DispatchBatchResult(total_devices=1, successful_count=0, failed_count=1,
+                              results=[DispatchResult(device_id="x", success=False, error_code="DEVICE_OFFLINE")])
+    assert off.summary_message("TURN_ON", "led_rgb", "phòng ngủ", name_override="quạt").startswith("Quạt phòng ngủ hiện đang ngoại tuyến")

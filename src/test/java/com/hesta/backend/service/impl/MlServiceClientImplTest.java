@@ -1,6 +1,8 @@
 package com.hesta.backend.service.impl;
 
 import com.hesta.backend.dto.response.MlModelStatusResponse;
+import com.hesta.backend.exception.AppException;
+import com.hesta.backend.exception.ErrorCode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
@@ -11,6 +13,7 @@ import org.springframework.web.client.RestClient;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.*;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.*;
 
@@ -63,6 +66,19 @@ class MlServiceClientImplTest {
 
         assertThat(response.getStatus()).isEqualTo("UNAVAILABLE");
         assertThat(response.getConfidenceThreshold()).isEqualTo(0.80);
+    }
+
+    @Test
+    void generateRecommendationsFailsLoudlyWhenServiceErrors() {
+        mockServer.expect(requestTo("http://localhost:8000/recommendations/generate"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withServerError());
+
+        assertThatThrownBy(() -> client.generateRecommendations(HOME, null, null, null))
+                .isInstanceOf(AppException.class)
+                .extracting(ex -> ((AppException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.RECOMMENDATION_ENGINE_UNAVAILABLE);
+        mockServer.verify();
     }
 
     @Test

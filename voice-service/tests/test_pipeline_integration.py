@@ -96,7 +96,11 @@ def intents_file():
 @pytest.fixture
 def pipeline(intents_file):
     """Tạo pipeline đầy đủ với mock HTTP backend."""
-    transport = make_mock_backend_transport()
+    return _build_pipeline(intents_file, SAMPLE_DEVICES)
+
+
+def _build_pipeline(intents_file, devices):
+    transport = make_mock_backend_transport(devices)
     client = httpx.Client(base_url="http://localhost:8080", transport=transport)
 
     config = DeviceDirectoryConfig(
@@ -715,5 +719,44 @@ class TestVoiceBugRegressions:
             assert {d.device_id for d in res.dispatch_result.results} == {"l-pk-2"}
 
 
+class TestClarificationAndOffline:
+    """Lỗi thử thật trên Pi 2026-12-11."""
 
+    def test_new_question_naming_room_is_not_a_room_answer(self, pipeline):
+        # "bật đèn" (2 phòng) → hỏi phòng; câu kế hỏi nhiệt độ có tên phòng KHÔNG được bật đèn
+        first = pipeline.process_text("bật đèn")
+        assert first.status == "NEEDS_CLARIFICATION"
+        pipeline._transport.dispatch_log.clear()
+        pipeline.process_text("nhiệt độ phòng khách là bao nhiêu")
+        assert pipeline._transport.dispatch_log == []
 
+    def test_short_room_answer_still_resolves(self, pipeline):
+        pipeline.process_text("bật đèn")
+        pipeline._transport.dispatch_log.clear()
+        res = pipeline.process_text("ở phòng khách nhé")
+        assert res.success is True
+        assert len(pipeline._transport.dispatch_log) == 2
+
+    def test_room_in_lead_in_is_kept(self, pipeline):
+        res = pipeline.process_text("phòng khách tối quá bật đèn")
+        assert res.success is True
+        assert {d["url"].split("/")[-2] for d in pipeline._transport.dispatch_log} == {"dev-001", "dev-002"}
+
+    def test_all_offline_reports_offline_instead_of_asking_room(self, intents_file):
+        devices = [
+            {"id": "f1", "name": "Quạt", "type": "fan", "room": "Phòng khách", "homeId": "home-1", "status": "OFFLINE"},
+            {"id": "f2", "name": "Quạt", "type": "fan", "room": "Phòng ngủ", "homeId": "home-1", "status": "OFFLINE"},
+        ]
+        p = _build_pipeline(intents_file, devices)
+        res = p.process_text("bật quạt")
+        assert res.error_code == "DEVICE_OFFLINE"
+        assert "ngoại tuyến" in res.message
+        assert p._transport.dispatch_log == []
+
+    def test_some_online_still_asks_room(self, intents_file):
+        devices = [
+            {"id": "f1", "name": "Quạt", "type": "fan", "room": "Phòng khách", "homeId": "home-1", "status": "OFFLINE"},
+            {"id": "f2", "name": "Quạt", "type": "fan", "room": "Phòng ngủ", "homeId": "home-1", "status": "ONLINE"},
+        ]
+        p = _build_pipeline(intents_file, devices)
+        assert p.process_text("bật quạt").status == "NEEDS_CLARIFICATION"

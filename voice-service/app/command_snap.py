@@ -50,6 +50,7 @@ _TYPE_TEMPLATES = {
     "fan": _ONOFF,
     "air_conditioner": _ONOFF + _TEMP,
     "tv": _ONOFF,
+    "computer": _ONOFF,
     "socket": _ONOFF,
     "water_pump": _ONOFF,
     "water_heater": _ONOFF,
@@ -67,7 +68,7 @@ _NATURAL_PHRASES = [
 ]
 
 _TYPE_NOUN = {
-    "light": "đèn", "led_rgb": "đèn led", "fan": "quạt", "air_conditioner": "điều hòa", "tv": "tivi",
+    "light": "đèn", "led_rgb": "đèn led", "fan": "quạt", "air_conditioner": "điều hòa", "tv": "tivi", "computer": "máy tính",
     "socket": "ổ cắm", "water_pump": "máy bơm", "water_heater": "bình nóng lạnh", "curtain": "rèm",
     "gate": "cửa cuốn", "door_lock": "cửa",
 }

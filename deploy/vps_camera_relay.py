@@ -2,15 +2,15 @@
 """Single-upstream MJPEG fan-out relay & status micro-cache for HESTA VPS.
 
 Why this exists:
-Orange Pi reaches the VPS over one reverse SSH tunnel (Pi:8001 -> VPS:18001).
+Orange Pi exposes the fall camera over a dedicated loopback reverse SSH tunnel (Pi:5000 -> VPS:18003).
 Opening N direct browser/modal streams multiplies WAN traffic by N, saturates
 the SSH tunnel, builds megabytes of stale-frame backlog in nginx/sshd, and
-starves /camera/api/status polls (HTTP 499 / timeouts).
+starves /api/status polls (HTTP 499 / timeouts).
 
 This relay opens AT MOST ONE upstream MJPEG stream when >= 1 viewer is
 connected, keeps only the latest complete JPEG frame per subscriber (0-frame
 backlog), disconnects upstream shortly after the last viewer leaves, and
-serves /camera/api/status through a single-flight micro-cache.
+serves /api/status through a single-flight micro-cache.
 """
 
 import asyncio
@@ -37,7 +37,8 @@ JPEG_EOI = b"\xff\xd9"
 RELAY_HOST = os.environ.get("RELAY_HOST", "127.0.0.1")
 RELAY_PORT = int(os.environ.get("RELAY_PORT", "18002"))
 UPSTREAM_HOST = os.environ.get("UPSTREAM_HOST", "127.0.0.1")
-UPSTREAM_PORT = int(os.environ.get("UPSTREAM_PORT", "18001"))
+UPSTREAM_PORT = int(os.environ.get("UPSTREAM_PORT", "18003"))
+EDGE_API_KEY = os.environ.get("HESTA_EDGE_API_KEY", "")
 STATUS_CACHE_TTL = float(os.environ.get("STATUS_CACHE_TTL", "1.5"))
 STATUS_STALE_TTL = float(os.environ.get("STATUS_STALE_TTL", "15.0"))
 ERROR_CACHE_TTL = float(os.environ.get("ERROR_CACHE_TTL", "2.0"))
@@ -46,6 +47,7 @@ UPSTREAM_STALL_SEC = float(os.environ.get("UPSTREAM_STALL_SEC", "6.0"))
 STALE_FRAME_SEC = float(os.environ.get("STALE_FRAME_SEC", "5.0"))
 STREAM_FIRST_FRAME_WAIT_SEC = float(os.environ.get("STREAM_FIRST_FRAME_WAIT_SEC", "4.0"))
 STREAM_CLIENT_IDLE_TIMEOUT_SEC = float(os.environ.get("STREAM_CLIENT_IDLE_TIMEOUT_SEC", "8.0"))
+STREAM_MAX_DURATION_SEC = 60.0
 STATUS_TIMEOUT_SEC = float(os.environ.get("STATUS_TIMEOUT_SEC", "3.5"))
 ALLOWED_ORIGINS = {
     origin.strip()
@@ -235,10 +237,10 @@ class MjpegHub:
                     self.upstream_port,
                     timeout=self.upstream_stall_sec,
                 )
-                conn.request("GET", "/camera/video_feed", headers={"Connection": "close"})
+                conn.request("GET", "/video_feed", headers={"Connection": "close"})
                 resp = conn.getresponse()
                 if resp.status != 200:
-                    logger.warning("Upstream /camera/video_feed returned HTTP %d", resp.status)
+                    logger.warning("Upstream /video_feed returned HTTP %d", resp.status)
                     raise RuntimeError(f"upstream HTTP {resp.status}")
 
                 self.upstream_connected = True
@@ -329,6 +331,8 @@ class StatusCache:
             timeout=self.timeout_sec,
         )
         headers = {"Connection": "close"}
+        if method == "POST" and EDGE_API_KEY:
+            headers["X-API-Key"] = EDGE_API_KEY
         if body:
             headers["Content-Length"] = str(len(body))
         if content_type:
@@ -345,7 +349,7 @@ class StatusCache:
     def _start_refresh_task(self) -> asyncio.Task[tuple[int, str, bytes]]:
         async def _run() -> tuple[int, str, bytes]:
             try:
-                status, ct, body = await asyncio.to_thread(self._sync_request, "GET", "/camera/api/status")
+                status, ct, body = await asyncio.to_thread(self._sync_request, "GET", "/api/status")
                 if 200 <= status < 500:
                     self._cached = CachedHttpResponse(
                         status=status,
@@ -358,7 +362,7 @@ class StatusCache:
                 self._last_error_mono = time.monotonic()
                 return 503, "application/json", b'{"error": "upstream_unavailable"}'
             except Exception as exc:
-                logger.warning("Upstream /camera/api/status error: %s", exc)
+                logger.warning("Upstream /api/status error: %s", exc)
                 self._last_error_mono = time.monotonic()
                 return 503, "application/json", b'{"error": "upstream_unavailable"}'
             finally:
@@ -487,7 +491,7 @@ async def handle_client(
             )
             return
 
-        if path == "/camera/api/status" and method == "GET":
+        if path == "/api/status" and method == "GET":
             st_code, st_ct, st_body, cache_state = await status_cache.get_status()
             reason = "OK" if st_code == 200 else ("Service Unavailable" if st_code == 503 else "Status")
             await _write_http_response(
@@ -506,7 +510,7 @@ async def handle_client(
             )
             return
 
-        if path in ("/camera/api/dismiss", "/camera/api/trigger_demo_fall") and method == "POST":
+        if path in ("/api/dismiss", "/api/trigger_demo_fall") and method == "POST":
             st_code, st_ct, st_body = await status_cache.forward_post(
                 path,
                 req_body,
@@ -528,7 +532,7 @@ async def handle_client(
             )
             return
 
-        if path == "/camera/video_feed" and method == "GET":
+        if path == "/video_feed" and method == "GET":
             sub_event = hub.subscribe()
             deadline = time.monotonic() + hub.first_frame_wait_sec
             while not hub.has_fresh_frame():
@@ -566,8 +570,13 @@ async def handle_client(
             ] + cors_headers
             await _write_http_response(writer, 200, "OK", stream_headers)
 
+            # The next connection rechecks membership at the API gateway.
+            stream_deadline = time.monotonic() + STREAM_MAX_DURATION_SEC
             last_sent_seq = -1
             while True:
+                remaining = stream_deadline - time.monotonic()
+                if remaining <= 0 or writer.is_closing():
+                    break
                 sub_event.clear()
                 seq, frame = hub.get_frame()
                 if frame is not None and seq != last_sent_seq:
@@ -576,13 +585,11 @@ async def handle_client(
                         f"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: {len(frame)}\r\n\r\n"
                     ).encode("ascii")
                     writer.write(part_header + frame + b"\r\n")
-                    await asyncio.wait_for(writer.drain(), timeout=5.0)
+                    await asyncio.wait_for(writer.drain(), timeout=min(5.0, remaining))
                     continue
 
-                if writer.is_closing():
-                    break
                 try:
-                    await asyncio.wait_for(sub_event.wait(), timeout=hub.client_idle_timeout_sec)
+                    await asyncio.wait_for(sub_event.wait(), timeout=min(hub.client_idle_timeout_sec, remaining))
                 except asyncio.TimeoutError:
                     # Upstream stalled; close cleanly so browser retries instead of freezing forever.
                     break

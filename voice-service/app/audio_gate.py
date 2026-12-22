@@ -136,6 +136,11 @@ class AudioGate:
         if self._state == "recording":
             self._state = "complete"
 
+    @property
+    def buffered_chunks(self) -> int:
+        """Số chunk trong đoạn đang ghi/đã ghi (gồm preroll, chưa cắt im lặng cuối)."""
+        return len(self._buffer)
+
     def is_speech_complete(self) -> bool:
         """Kiểm tra đã phát hiện 1 câu nói hoàn chỉnh chưa."""
         return self._state == "complete"

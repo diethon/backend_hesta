@@ -3,6 +3,8 @@ package com.hesta.backend.service.impl;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.hesta.backend.dto.response.MlModelStatusResponse;
 import com.hesta.backend.dto.response.MlRecommendationProposal;
+import com.hesta.backend.exception.AppException;
+import com.hesta.backend.exception.ErrorCode;
 import com.hesta.backend.service.MlServiceClient;
 import lombok.AllArgsConstructor;
 import lombok.Data;
@@ -106,8 +108,9 @@ public class MlServiceClientImpl implements MlServiceClient {
             }
             return List.of();
         } catch (Exception ex) {
-            log.warn("Failed to generate ML recommendations for home {}: {}", homeId, ex.getMessage());
-            return List.of();
+            // An empty list here would read as "no habits found" and hide a broken ML service.
+            log.error("Failed to generate ML recommendations for home {}: {}", homeId, ex.getMessage());
+            throw new AppException(ErrorCode.RECOMMENDATION_ENGINE_UNAVAILABLE);
         }
     }
 

@@ -65,6 +65,26 @@ _TRANSCRIPT_CORRECTIONS: list[tuple[re.Pattern, str]] = [
     ),
     # "đi ngu" -> "đi ngủ"
     (re.compile(r"\bđi\s+ngu\b", re.IGNORECASE), "đi ngủ"),
+    # Thử thực địa 21/12: model fine-tune nghe "chạy kịch bản" thành "trái/trả/tra kịch bản" (giọng miền
+    # Trung: ch/tr, ay/ai lẫn nhau) và bị hiểu thành TẮT kịch bản. Không ai nói "trái kịch bản".
+    (re.compile(r"\b(?:trái|trải|trại|trả|tra|trà|chại|trạy|trai)\s+(?=kịch\s+bản\b)", re.IGNORECASE), "chạy "),
+    # Câu hỏi "cửa cuốn đang mở hay đóng": STT nghe "hay" thành "hãy"/"ai"/"hai", "đóng" thành "đống"
+    (
+        re.compile(r"\b(đang\s+(?:mở|đóng))\s+(?:hãy|ai|hai|hây)\s+(?:đóng|đống|mở)\b", re.IGNORECASE),
+        lambda m: m.group(1) + " hay " + ("mở" if m.group(1).lower().endswith("đóng") else "đóng"),
+    ),
+    # Tiếng miền Trung: "răng" = sao, "rứa"/"rớ" = thế/vậy ("răng đèn bếp còn sáng rứa, tắt đi")
+    (re.compile(r"^\s*răng\s+", re.IGNORECASE), ""),
+    (re.compile(r"\s+(?:rứa|rớ)\b", re.IGNORECASE), ""),
+    # "<thiết bị> còn sáng/bật/chạy, tắt đi" -> "tắt <thiết bị>"
+    (
+        re.compile(
+            r"^((?:đèn|quạt|điều\s+hòa|máy\s+lạnh|tivi|ti\s+vi|tv|máy\s+tính|máy\s+bơm|ổ\s+cắm)\b[^,]*?)"
+            r"\s+(?:vẫn\s+)?còn\s+(?:sáng|bật|mở|chạy)\s*,?\s*tắt(?:\s+(?:đi|giùm|dùm|luôn|nhé|nha|hộ))*\s*$",
+            re.IGNORECASE,
+        ),
+        r"tắt \1",
+    ),
 ]
 
 

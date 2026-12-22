@@ -16,10 +16,16 @@ class TestAPI(unittest.TestCase):
         self.enterContext(patch.object(settings, "API_KEY", ""))
 
     def test_health_endpoint_is_open(self):
-        with patch.object(settings, "API_KEY", "secret"):
+        with patch.object(settings, "API_KEY", "secret"), patch("app.main.ping_db"):
             response = self.client.get("/health")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["status"], "UP")
+
+    def test_health_fails_when_database_unreachable(self):
+        with patch("app.main.ping_db", side_effect=RuntimeError("tenant/user not found")):
+            response = self.client.get("/health")
+        self.assertEqual(response.status_code, 503)
+        self.assertNotIn("tenant", response.text)
 
     def test_model_status_per_home(self):
         response = self.client.get("/model/status", params={"home_id": "home-without-model"})
