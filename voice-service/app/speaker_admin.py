@@ -40,6 +40,9 @@ HOLD_S = 60.0          # giữ tạm ngừng tới 60 s sau thao tác thu mẫu 
 MIN_ENROLL_OK = 2          # tối thiểu câu dài hợp lệ để tạo mẫu giọng
 MIN_WAKE_OK = 4            # tối thiểu câu "Hét ta ơi" hợp lệ
 TEMPLATES_PER_PERSON = 3   # số mẫu DTW lớp 1 thêm cho mỗi người
+# Tối đa số giọng chủ nhà: máy chấp nhận khi khớp BẤT KỲ hồ sơ nào, nên mỗi hồ sơ thêm là thêm 1
+# cơ hội để người lạ lọt (đo 21/12: 1,2%/hồ sơ ở ngưỡng 0,65 → ~6% với 5 người). Đã thử thực địa đúng 5 người.
+MAX_PEOPLE = 5
 
 KINDS = ("enroll", "wake", "test")
 CAPTURE_LIMITS = {          # (chờ bắt đầu nói, độ dài tối đa) giây
