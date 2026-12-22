@@ -16,7 +16,7 @@ from typing import Any, Callable
 
 import numpy as np
 from fastapi import APIRouter, Header, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.speaker_admin import (
     CAPTURE_LIMITS, ENROLL_PROMPTS, MAX_PEOPLE, MIN_ENROLL_OK, MIN_WAKE_OK, SR, WAKE_PROMPTS,
@@ -49,6 +49,24 @@ class HomeRequest(BaseModel):
     homeId: str
 
 
+class AccessRoom(BaseModel):
+    roomId: str
+    level: str
+
+
+class AccessDevice(BaseModel):
+    deviceId: str
+    level: str
+
+
+class AccessRequest(BaseModel):
+    homeId: str
+    name: str
+    scope: str = "ALL"
+    rooms: list[AccessRoom] = Field(default_factory=list)
+    devices: list[AccessDevice] = Field(default_factory=list)
+
+
 class _State:
     def __init__(self):
         self.lock = threading.Lock()
@@ -56,6 +74,7 @@ class _State:
         self.store: SpeakerAdminStore | None = None
         self.verifier = None
         self.role_cache: dict[str, tuple[float, dict[str, str]]] = {}
+        self.access = None
 
 
 _state = _State()
@@ -87,6 +106,21 @@ def get_verifier():
         else:
             _state.verifier.load_store()
         return _state.verifier
+
+
+def get_access_store():
+    if _state.access is None:
+        from app.voice_access import VoiceAccessStore
+        _state.access = VoiceAccessStore(ROOT / "data" / "voice_access.json")
+    return _state.access
+
+
+def _access_out(name: str, entry: dict | None) -> dict[str, Any]:
+    """Cùng dạng với phân quyền tài khoản ở web (scope, rooms[], devices[])."""
+    entry = entry or {"scope": "ALL", "rooms": {}, "devices": {}}
+    return {"name": name, "scope": entry.get("scope", "ALL"),
+            "rooms": [{"roomId": k, "level": v} for k, v in (entry.get("rooms") or {}).items()],
+            "devices": [{"deviceId": k, "level": v} for k, v in (entry.get("devices") or {}).items()]}
 
 
 def _backend_url() -> str:
@@ -134,9 +168,12 @@ async def require_role(authorization: str | None, home_id: str, owner: bool) -> 
 
 def _people(verifier) -> list[dict[str, Any]]:
     out = []
+    access = get_access_store()
     for name in verifier.speakers:
         v = verifier._store.get(name, {})
-        out.append({"name": name, "clips": len(v.get("embeddings", [])),
+        entry = access.get(name)
+        out.append({"name": name, "accessScope": (entry or {}).get("scope", "ALL"),
+                    "clips": len(v.get("embeddings", [])),
                     "wakeClips": len(v.get("wake_embeddings", [])),
                     "learnedClips": len(v.get("learned_wake", [])),
                     "created": v.get("created"), "updated": v.get("updated")})
@@ -281,10 +318,33 @@ def build_router(get_stt: Callable[[], Any] | None = None) -> APIRouter:
         with _state.lock:
             existed = v.remove(name)
         get_store().remove_templates(name)
+        get_access_store().remove(name)
         if not existed:
             raise HTTPException(404, "Không có người này")
         logger.info("🔐 Web xoá giọng «%s»", name)
         return {"ok": True}
+
+    @router.get("/access")
+    async def get_access(homeId: str, name: str, authorization: str | None = Header(None)):
+        await require_role(authorization, homeId, owner=True)
+        v = await asyncio.to_thread(get_verifier)
+        if name not in v.speakers:
+            raise HTTPException(404, "Không có người này")
+        return _access_out(name, get_access_store().get(name))
+
+    @router.put("/access")
+    async def put_access(req: AccessRequest, authorization: str | None = Header(None)):
+        await require_role(authorization, req.homeId, owner=True)
+        v = await asyncio.to_thread(get_verifier)
+        if req.name not in v.speakers:
+            raise HTTPException(404, "Không có người này")
+        try:
+            entry = get_access_store().set(req.name, req.model_dump() if hasattr(req, "model_dump") else req.dict())
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        logger.info("🔐 Web phân quyền giọng «%s»: %s, %d phòng, %d thiết bị riêng", req.name, entry["scope"],
+                    len(entry["rooms"]), len(entry["devices"]))
+        return _access_out(req.name, entry if entry["scope"] == "CUSTOM" else None)
 
     @router.post("/test")
     async def test(req: HomeRequest, authorization: str | None = Header(None)):
