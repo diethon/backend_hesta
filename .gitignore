@@ -91,3 +91,4 @@ voice-service/data/voiceprints.json
 voice-service/data/speaker_settings.json
 voice-service/data/speaker_jobs/
 voice-service/data/speaker_enroll/
+voice-service/data/voice_access.json

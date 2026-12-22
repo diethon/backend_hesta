@@ -3,7 +3,7 @@
 Tài liệu tra cứu toàn bộ công nghệ trong chức năng giọng nói của HESTA, viết cho người mới học công nghệ thông tin. Mỗi mục trả lời 4 câu hỏi: **nó là gì**, **nó làm gì trong HESTA**, **nó nằm ở đâu trong code**, và **thông số nào điều khiển nó**.
 
 - Mọi đường dẫn tính từ thư mục `backend_hesta/voice-service/`.
-- Số dòng là theo code ngày 21/12/2026, có thể lệch vài dòng sau mỗi lần sửa. Nếu lệch, tìm theo tên hàm.
+- Số dòng là theo code ngày 22/12/2026, có thể lệch vài dòng sau mỗi lần sửa. Nếu lệch, tìm theo tên hàm.
 - Số đo trích từ `docs/VOICE_BENCHMARKS.md` (ghi rõ mục).
 
 ---
@@ -33,6 +33,9 @@ Tài liệu tra cứu toàn bộ công nghệ trong chức năng giọng nói c�
 21. [Bảng tra nhanh thông số](#21-bảng-tra-nhanh-thông-số)
 22. [Bảng tra nhanh thư viện](#22-bảng-tra-nhanh-thư-viện)
 23. [Bảng thuật ngữ A–Z](#23-bảng-thuật-ngữ-az)
+24. [Câu hỏi hội đồng và doanh nghiệp hay hỏi](#24-câu-hỏi-hội-đồng-và-doanh-nghiệp-hay-hỏi)
+25. [Các model và thuật toán: dùng làm gì, lấy gì ra, huấn luyện thế nào](#25-các-model-và-thuật-toán-dùng-làm-gì-lấy-gì-ra-huấn-luyện-thế-nào)
+26. [Phân quyền theo giọng nói](#26-phân-quyền-theo-giọng-nói)
 
 ---
 
@@ -264,15 +267,25 @@ Gọi từ edge: `_detect_template` ở `app/edge_runner.py:848`.
 ### 7.3 Đăng ký và xác thực
 - **Đăng ký** (`enroll`, `app/speaker_verify.py:169`): mỗi câu thu được biến thành 1 embedding, lưu vào `data/voiceprints.json`. Có 2 loại mẫu:
   - `embeddings`: 3 câu dài (tối đa 10).
-  - `wake_embeddings`: 5 câu "Hét ta ơi" (tối đa 20, `max_wake_clips`).
+  - `wake_embeddings`: 5 câu "Hét ta ơi" (`max_wake_clips`: mặc định trong code 20, cấu hình đang đặt 80).
 - **Hồ sơ giọng** (`_profile`, dòng 197) = trung bình các embedding, chuẩn hóa độ dài 1.
 - **Xác thực câu gọi** (`verify_wake`, dòng 218): tính embedding câu gọi (kèm 0,6 s trước đó), so cosin với hồ sơ của **từng người** đã đăng ký, lấy người có điểm cao nhất. Điểm ≥ `wake_print_threshold` thì chấp nhận.
 - **Từ web**: trang "Giọng chủ nhà" gọi các API trong `app/speaker_api.py`:
-  - `POST /capture` (dòng 201): thu âm bằng mic Pi.
-  - `POST /enroll/finish` (dòng 225): lưu hồ sơ.
-  - `POST /test` (dòng 273): thử giọng.
-  - `DELETE /people/{name}` (dòng 261): xóa hồ sơ.
+  - `POST /capture` (dòng 211): thu âm bằng mic Pi.
+  - `POST /enroll/finish` (dòng 237): lưu hồ sơ.
+  - `POST /test` (dòng 289): thử giọng.
+  - `DELETE /people/{name}` (dòng 277): xóa hồ sơ.
 - **Gọi từ edge**: `speaker_ok_wake` ở `app/edge_runner.py:660`.
+
+### 7.4 Giới hạn tối đa 5 giọng chủ nhà
+- **Vì sao**: máy chấp nhận câu gọi khi giọng khớp **bất kỳ** hồ sơ nào. Mỗi hồ sơ thêm vào là thêm một cơ hội để người lạ lọt. Đo ngày 21/12, ở ngưỡng 0,65 người lạ lọt 1,2% khi so với 1 hồ sơ. Ước tính thô: khoảng 6% với 5 hồ sơ, khoảng 11% với 10 hồ sơ. Hệ thống cũng đã được thử thực địa đúng với 5 người.
+- **Code**:
+  - Hằng số `MAX_PEOPLE = 5` ở `app/speaker_admin.py:45`.
+  - Hàm kiểm tra `full_for_new_name` ở `app/speaker_api.py:146`: trả True khi đã đủ 5 người và tên đang đăng ký là người mới. Thu lại giọng của người đã có vẫn được.
+  - API `/capture` và `/enroll/finish` trả lỗi 409 kèm câu `FULL_MSG` (dòng 152). Lúc lưu hồ sơ, hàm kiểm tra lại lần nữa bên trong khóa, phòng trường hợp mở 2 tab cùng bấm lưu.
+  - API trạng thái gửi thêm `"maxPeople"` (dòng 195) để web hiện "Đã đăng ký x/5 giọng" và khóa nút Bắt đầu khi đã đủ (file `frontend_hesta/src/components/member/VoiceOwnerSection.tsx`).
+  - Script dòng lệnh `scripts/voice_enroll.py --add` cũng từ chối người thứ 6.
+  - Test: `tests/test_speaker_admin.py::test_api_limits_owner_count`.
 
 | Thông số (`speaker_verify`) | Giá trị | Ý nghĩa |
 |---|---|---|
@@ -332,22 +345,118 @@ Gọi từ edge: `_detect_template` ở `app/edge_runner.py:848`.
 
 ## 9. Fine-tune model
 
-**Fine-tune** (tinh chỉnh) là lấy một model đã học sẵn rồi cho học tiếp trên dữ liệu gần với bài toán của mình. Cách này rẻ hơn rất nhiều so với train từ đầu: chỉ cần khoảng 100 giờ dữ liệu thay vì 70 000 giờ.
+### 9.1 Ý tưởng
+**Fine-tune** (tinh chỉnh) là lấy một model đã học sẵn rồi cho học tiếp trên dữ liệu gần với bài toán của mình.
+- Model gốc Zipformer đã nghe khoảng 70 000 giờ tiếng Việt, nên nghe tiếng Việt chung khá tốt.
+- Nhưng nó ít gặp 3 thứ: câu lệnh nhà thông minh, giọng miền Trung, và mic rẻ tiền trên Pi.
+- Fine-tune dạy thêm đúng 3 thứ đó. Cách này chỉ cần khoảng 100 giờ dữ liệu, thay vì 70 000 giờ nếu train lại từ đầu.
 
-| | Chi tiết |
-|---|---|
-| Công cụ | **icefall** (công thức huấn luyện), **k2** (thư viện tính hàm mất mát cho transducer), **lhotse** (chuẩn bị dữ liệu) |
-| Máy | Laptop RTX 3050 4 GB, chạy trên WSL2 Ubuntu |
-| Script chuẩn bị dữ liệu | `D:\hesta_voice_data\train\prepare_lhotse.py` (gom ViMD, LSVSC, VN-SLU thành manifest), `prepare_musan.py` (nhiễu), `prepare_pi.py` (câu thu bằng mic Pi). Các script này nằm ngoài repo. |
-| Lượt 1 | 92,3 giờ, 39 207 câu (VN-SLU 20,9 h, ViMD 71,8 h ưu tiên miền Trung, LSVSC 30,5 h; lọc câu ≤ 25 s), trộn nhiễu MUSAN. 4 epoch, khoảng 2 giờ/epoch. Dev loss 0,283 → 0,149. |
-| Lượt 2 | 193 câu tên thiết bị thu bằng mic Pi × 3 tốc độ (0,9 / 1,0 / 1,1) × 6 lần lặp, cộng 8 giờ dữ liệu cũ để model không quên kiến thức chung. 6 919 câu, 3 epoch. |
-| Xuất model | Lấy trung bình trọng số các epoch (lượt 2: epoch 1–3), xuất ONNX, lượng tử int8 |
+### 9.2 Trọng số (weights) là gì
+Model là một mạng nơ-ron gồm **68,6 triệu con số**, gọi là **trọng số** (con số này in ra trong `train.log`: "Number of model parameters: 68625511").
+- Âm thanh đi vào được nhân, cộng qua các con số này rồi ra chữ. Toàn bộ "kiến thức nghe tiếng Việt" của model nằm trong đó.
+- Trọng số **không phải** tên phòng, tên thiết bị hay ý định. Model STT không biết gì về nhà thông minh, nó chỉ chuyển âm thanh thành chữ.
+- **"Nạp trọng số"** là mở file `D:\hesta_voice_data\models\zipformer_vi\exp\pretrained.pt` để bắt đầu từ bộ số đã giỏi sẵn, rồi chỉnh nhẹ chúng.
+- Học = nghe câu, đoán chữ, so với chữ đúng, chỉnh trọng số theo hướng giảm sai. Lặp lại hàng chục nghìn lần.
 
-Thuật ngữ:
-- **Epoch**: một lần học hết toàn bộ dữ liệu.
-- **Dev loss**: sai số trên tập kiểm tra không dùng để học. Giảm là tốt. Nếu tăng lại thì model bắt đầu "học thuộc".
-- **Data augmentation** (tăng cường dữ liệu): tạo thêm dữ liệu bằng cách trộn nhiễu, đổi tốc độ nói.
-- **Catastrophic forgetting** (quên kiến thức cũ): khi học dữ liệu mới quá kỹ, model quên cái đã biết. Đây là lý do lượt 2 trộn thêm 8 giờ dữ liệu cũ.
+### 9.3 Bốn bộ dữ liệu: dùng làm gì, lấy gì ra
+
+| Bộ | Giờ dùng | Mục đích | Lấy gì ra | Nhãn dùng / không dùng |
+|---|---|---|---|---|
+| **VN-SLU** | 20,9 | Quen từ vựng và câu lệnh nhà thông minh | Cột `file` (âm thanh) và `sentence` (câu đúng) trong `train.jsonl`, `dev.jsonl`, `test.jsonl` | **Không dùng** `intent`, `entities`, `sentence_annotation`: model STT chỉ học âm thanh → chữ, việc hiểu ý định do bộ luật + fuzzy làm sau |
+| **ViMD** | 71,8 | Quen giọng 63 tỉnh, ưu tiên miền Trung | Âm thanh + `text` | Dùng `region`, `province` để chọn tỉ lệ (Trung 100%, Nam 83%, Bắc 67%) và chấm riêng từng miền. Không dùng `gender` |
+| **LSVSC** | 30,5 | Giữ khả năng nghe tiếng Việt thường ngày | Âm thanh + `text` | Dùng `dialect` để lấy thêm giọng Trung/Nam, `split` để giữ tập của tác giả. Không dùng `gender`, `age`, `topic`, `emotion` |
+| **MUSAN** | khoảng 6 h tiếng ồn | Quen nghe trong phòng ồn | 774 file tiếng ồn | Không có lời nói, chỉ dùng để trộn (mục 9.6) |
+
+**Nhãn từ đâu ra, khớp với file wav thế nào**
+- Em không tự gắn nhãn. ViMD và LSVSC trên HuggingFace lưu dạng **parquet** (giống một bảng). Mỗi dòng chứa cả âm thanh, câu chữ và nhãn, do tác giả gắn sẵn.
+- `D:\hesta_voice_data\extract_vimd.py` và `extract_lsvsc.py` đọc từng dòng, ghi âm thanh ra `.wav` 16 kHz, rồi ghi một dòng vào `manifest.jsonl` gồm đường dẫn file, câu chữ và nhãn của chính dòng đó. Vì âm thanh và chữ đi cùng một dòng, nên khớp chính xác.
+- `manifest_extra.jsonl` là lượt tải thêm: ViMD lấy thêm cho đủ tỉ lệ từng miền (`extract_vimd_extra.py`), LSVSC lấy thêm toàn bộ câu giọng Trung/Nam (`extract_lsvsc_extra.py`).
+- VN-SLU có sẵn trong `Capstone/data_set/VN-SLU`. File jsonl ghi tên file wav ở cột `file`.
+
+### 9.4 Chuẩn bị dữ liệu (`D:\hesta_voice_data\train\prepare_lhotse.py`)
+1. Gom cặp (âm thanh, câu chữ) từ 3 bộ.
+2. **Chuẩn hóa chữ** bằng `train/textnorm.py` cho giống kiểu chữ model gốc đã học: viết HOA, bỏ dấu câu, số viết thành chữ ("26%" → "HAI MƯƠI SÁU PHẦN TRĂM", "16:30" → "MƯỜI SÁU GIỜ BA MƯƠI").
+3. **Bỏ câu dài hơn 25 s** (`MAX_DUR = 25.0`), vì card 4 GB không chứa nổi.
+4. **Chia tập: giữ nguyên cách chia của tác giả**, không tự chia ngẫu nhiên:
+
+| Tập | Nguồn | Số câu | Giờ |
+|---|---|---|---|
+| train | ViMD train + LSVSC train + VN-SLU train | 39 207 | 92,3 |
+| dev | LSVSC validation + VN-SLU dev | 3 340 | 5,3 |
+| test_slu | VN-SLU test | 2 400 | 3,3 |
+| test_lsvsc | LSVSC test | 1 909 | 3,4 |
+| test_vimd | ViMD test | 231 | 1,1 |
+
+5. Tính sẵn **đặc trưng fbank 80 dải** (dùng thư viện lhotse) lưu vào `train/data/feats_*`, để lúc train GPU không phải tính lại.
+6. Đổi đường dẫn sang dạng WSL (`/mnt/d/...`) vì train chạy trong WSL Ubuntu.
+
+### 9.5 Chạy train
+**Công cụ**:
+- **icefall**: bộ công thức train.
+- **k2**: thư viện tính hàm mất mát transducer.
+- **lhotse**: thư viện quản lý dữ liệu âm thanh.
+- Công thức của HESTA nằm ở `D:\hesta_voice_data\wsl\icefall\egs\hesta_vi\ASR\zipformer\` (gồm `finetune.py` và `asr_datamodule.py`).
+- Máy: laptop RTX 3050 4 GB, WSL2.
+- Lệnh chạy: `D:\hesta_voice_data\wsl\train_finetune.sh` (lượt 1, tham số `--do-finetune 1 --finetune-ckpt .../pretrained.pt`) và `wsl\train_ft2.sh` (lượt 2, bắt đầu từ `train/exp_ft/pretrained.pt` là model lượt 1). Xuất và chấm: `wsl/export_eval.sh`, `wsl/export_eval2.sh`.
+- Nhật ký: `train/train.log`, `train/train2.log`. Checkpoint từng epoch: `train/exp_ft/`, `train/exp_ft2/`.
+
+| | Lượt 1 | Lượt 2 |
+|---|---|---|
+| Dữ liệu | 92,3 h (39 207 câu) | 193 câu tên thiết bị thu bằng mic Pi (bạn "ban1" + chủ nhà) × 3 tốc độ (0,9/1,0/1,1) × 6 lần lặp, cộng 8 h lấy ngẫu nhiên từ tập 92 h = 6 919 câu (`train/prepare_pi.py`) |
+| Bắt đầu từ | `pretrained.pt` (model gốc) | Model lượt 1 |
+| Epoch | 4 (khoảng 2 h mỗi epoch) | 3 |
+| Learning rate (`base_lr`) | 0,0045 | 0,002 |
+| Lô dữ liệu (`max_duration`) | 200 giây âm thanh mỗi lô | |
+| Trộn MUSAN, SpecAugment | Có | Có |
+| Dev loss theo epoch | 0,283 → 0,155 → 0,147 → 0,149 | 0,223 → 0,220 → 0,219 |
+| Xuất model | Trung bình trọng số epoch 2–4 | Trung bình epoch 1–3 → ONNX int8 → `models/stt/hesta-zipformer-vi-ft2-2026-12-11` |
+
+**Epoch là gì, vì sao 4**
+- 1 epoch = model nghe **hết một lượt** toàn bộ tập train.
+- Một lượt chưa đủ để học. Quá nhiều lượt thì model "học thuộc" (overfitting): đúng với câu đã nghe, kém với câu mới.
+- Chọn số epoch bằng cách đo **dev loss** (sai số trên tập dev, model không học) sau mỗi epoch. Lượt 1: từ epoch 2 gần như không giảm, sang epoch 4 nhích lên, nên dừng ở 4.
+
+**Learning rate (tốc độ học)**: mỗi lần chỉnh trọng số được phép thay đổi bao nhiêu. Fine-tune dùng số nhỏ để chỉ "chỉnh nhẹ", không phá kiến thức cũ. Lượt 2 nhỏ hơn lượt 1 vì chỉ tinh chỉnh thêm.
+
+**Trung bình trọng số (model averaging)**: lấy trung bình bộ trọng số của vài epoch cuối. Kết quả ổn định hơn lấy riêng một epoch.
+
+**Quên kiến thức cũ (catastrophic forgetting)**: học dữ liệu mới quá kỹ thì model quên cái đã biết. Đây là lý do lượt 2 trộn thêm 8 giờ dữ liệu cũ.
+
+### 9.6 Trộn tiếng ồn MUSAN
+- **File gốc**: `D:\hesta_voice_data\raw\MUSAN\noise\free-sound` (728 file) và `...\noise\sound-bible` (46 file). Hai thư mục `music` và `speech` trống, vì bản mirror trên HuggingFace không kèm phần đó.
+- **Chuẩn bị**: `train/prepare_musan.py` cắt tiếng ồn thành đoạn 10 s, bỏ đoạn ngắn hơn 5 s, tính sẵn đặc trưng. Kết quả nằm ở `train/data/feats_musan` (140 MB) và danh sách `train/data/musan_cuts.jsonl.gz`.
+- **Trộn trong lúc train, không tạo file mới**: dòng 244 của `wsl/icefall/egs/hesta_vi/ASR/zipformer/asr_datamodule.py`, `CutMix(cuts=cuts_musan, p=0.5, snr=(10, 20))`.
+  - `p=0.5`: mỗi lần lấy một câu ra học, có 50% khả năng câu đó bị trộn một đoạn ồn chọn ngẫu nhiên.
+  - `snr=(10, 20)`: **SNR** (tỉ lệ tín hiệu trên nhiễu) ngẫu nhiên từ 10 đến 20 dB. Nghĩa là giọng mạnh gấp khoảng 10 đến 100 lần tiếng ồn (theo năng lượng), giống TV hay quạt trong phòng.
+  - Câu đã trộn chỉ nằm trong bộ nhớ, không ghi ra đĩa. Mỗi epoch trộn lại khác, nên model không học thuộc được kiểu nhiễu nào.
+- Bật bằng `enable_musan: true` (ghi trong `train.log`).
+
+### 9.7 SpecAugment
+- **Là gì**: che ngẫu nhiên vài khoảng thời gian và vài dải tần của âm thanh (trên đặc trưng fbank) trước khi đưa cho model. Model buộc phải đoán từ ngữ cảnh, giống người nghe điện thoại bị rè.
+- **Code**: `asr_datamodule.py` dòng 264–285, bật bằng `enable_spec_aug: true`.
+- **Thông số**:
+  - `num_frame_masks = 10`, `frames_mask_size = 100`: che tối đa 10 khoảng thời gian, mỗi khoảng tới 100 khung (khoảng 1 s).
+  - `num_feature_masks = 2`, `features_mask_size = 27`: che 2 dải tần, mỗi dải tới 27 trong 80 dải.
+  - `time_warp_factor = 80`: co giãn nhẹ trục thời gian, giống nói nhanh hay chậm hơn một chút.
+- Cũng làm ngẫu nhiên trong bộ nhớ. Cộng dồn với MUSAN: một câu có thể vừa bị trộn ồn vừa bị che phổ.
+
+### 9.8 Vì sao làm vậy thì model tốt hơn
+- Nghe hàng chục nghìn câu đúng loại giọng và đúng loại câu cần, model dần ưu tiên các cách đọc đó:
+  - Từ VN-SLU, nó học "cửa cuốn" hay đi sau "mở/đóng".
+  - Từ ViMD, nó học người Huế đọc "phòng" thế nào.
+  - Từ câu thu bằng mic Pi, nó học kiểu méo tiếng của mic AB13X.
+- Trộn ồn và che phổ giúp model không chỉ đúng trong phòng yên tĩnh.
+
+**Kết quả** (WER, chi tiết ở trang "Fine-tune STT" của `test-overall.xlsx`):
+
+| Bộ test | Gốc | Lượt 1 | Lượt 2 |
+|---|---|---|---|
+| VN-SLU test | 12,56% | 4,87% | 5,22% |
+| ViMD miền Trung | 12,51% | 8,78% | 9,08% |
+| 40 lệnh mic Pi (không dùng để train) | 14,3% | 13,4% | 7,6% |
+| "Hét ta ơi" | khoảng 66% | khoảng 22% | 0% |
+
+Lượt 2 kém lượt 1 chút ít trên tập công khai, nhưng tốt hơn hẳn trên mic Pi và tên thiết bị thật, nên chọn lượt 2 để chạy trên Pi.
 
 ---
 
@@ -580,6 +689,35 @@ Bốn cấu hình trong báo cáo:
 - **C0**: fine-tune, không fuzzy.
 - **C**: fine-tune + fuzzy (đang chạy trên Pi).
 
+### 20.1 Quy trình kiểm thử
+1. **Thu dữ liệu test**: người thật đọc đúng đề 43 lệnh (`scripts/field_test_spec.py`) bằng mic Pi, ở 2 điều kiện: gần và yên tĩnh (`fcmd_`), xa 2 m có TV (`fcmd2_`). Dùng `scripts/collect_eval_set.py`. Người test phải là người model chưa từng nghe lúc train.
+2. **Chấm offline** bằng `scripts/score_field_test.py`. Chỉ một lệnh, script tự làm hết:
+   - đọc đáp án trong `meta.jsonl`;
+   - đưa từng file wav qua 4 cấu hình (A0/A/C0/C);
+   - cho chữ nghe được qua phần hiểu lệnh với bộ gửi lệnh giả, nên không bật thiết bị thật (danh sách thiết bị lấy từ bản chụp `recordings/regression/inventory.json`, không cần mạng);
+   - so kết quả với đáp án bằng hàm `judge`.
+3. **Kết quả** ghi ra `docs/FIELD_TEST_REPORT.md` (bảng tổng hợp và câu sai) và `docs/field_test_report.json` (từng câu). Mỗi lần chạy sẽ ghi đè 2 file này.
+4. **Nhật ký số đo**: `D:\hesta_voice_data\BENCHMARKS.md`, bản copy trong repo ở `docs/VOICE_BENCHMARKS.md`.
+
+### 20.2 Thư mục trình hội đồng
+`D:\hesta_voice_data\HOI_DONG_du_lieu_test_voice\`:
+- `1_thuc_dia_5_nguoi_20261221`: 5 người, 595 file.
+- `2_giong_AI_ElevenLabs`: 10 giọng × 43 lệnh.
+- `3_giong_nu_Hue_hue1`: giọng nữ Huế.
+- `4_tham_khao_khong_dung_cham_diem`: ban1 và duc, đã dùng để train nên không chấm.
+- `5_bao_cao_ket_qua`: các báo cáo.
+- `6_script_cham_diem`: bản sao các script.
+- **`test-overall.xlsx`**: bảng Excel tổng hợp nhiều trang, số liệu tính bằng công thức từ dữ liệu từng câu.
+- `README.md`: hướng dẫn.
+
+### 20.3 Chạy lại test trước hội đồng (PowerShell)
+```
+cd C:\Users\Admin\Desktop\Capstone\backend_hesta\voice-service
+$env:PYTHONIOENCODING = "utf-8"
+python scripts/score_field_test.py --root "D:/hesta_voice_data/HOI_DONG_du_lieu_test_voice/1_thuc_dia_5_nguoi_20261221" --speakers viet --skip wake,speaker,background
+```
+Lệnh trên chạy khoảng 20 giây cho 1 người. Bỏ `--speakers viet --skip ...` để chạy đầy đủ 5 người.
+
 ---
 
 ## 21. Bảng tra nhanh thông số
@@ -640,6 +778,7 @@ Bốn cấu hình trong báo cáo:
 | Beam search | Giải mã giữ nhiều giả thuyết tốt nhất cùng lúc | 8 |
 | BPE | Cách chia từ thành các mảnh nhỏ cho model | 8 |
 | CAM++ | Model tạo vân tay giọng nói | 7 |
+| CutMix | Lệnh của lhotse trộn tiếng ồn vào câu lúc train | 9.6 |
 | CMN | Trừ trung bình đặc trưng để không phụ thuộc mic | 5.1 |
 | Cosin | Độ giống nhau về hướng của 2 vector | 7.1 |
 | Data augmentation | Tạo thêm dữ liệu bằng nhiễu, đổi tốc độ | 9 |
@@ -651,7 +790,10 @@ Bốn cấu hình trong báo cáo:
 | EER | Điểm cân bằng lỗi của xác thực giọng | 7.3, 20 |
 | Embedding | Vector số đại diện cho một đoạn âm thanh | 7.1 |
 | Encoder / Decoder / Joiner | 3 phần của model transducer | 8.1 |
-| Epoch | Một lần học hết dữ liệu | 9 |
+| Epoch | Một lần học hết dữ liệu | 9.5 |
+| Learning rate | Mức chỉnh trọng số mỗi lần học | 9.5 |
+| Manifest | File jsonl liệt kê file âm thanh + câu chữ + nhãn | 9.3 |
+| MUSAN | Bộ tiếng ồn dùng để trộn khi train | 9.6 |
 | FFT | Tách âm thanh thành các tần số | 2 |
 | Fbank | Năng lượng theo dải Mel, đặc trưng đầu vào của model | 2 |
 | Fine-tune | Cho model đã học sẵn học tiếp dữ liệu riêng | 9 |
@@ -663,14 +805,270 @@ Bốn cấu hình trong báo cáo:
 | Mel | Thang tần số theo cảm nhận của tai | 2 |
 | MFCC | 12 hệ số mô tả màu âm của mỗi khung | 5.1 |
 | ONNX | Định dạng model chạy được ở nhiều nơi | 7.2 |
+| Overfitting | Model học thuộc, kém với câu mới | 9.5 |
+| Parquet | Định dạng bảng dữ liệu, mỗi dòng chứa âm thanh + chữ + nhãn | 9.3 |
 | Preroll | Âm thanh giữ lại ngay trước khi bắt đầu ghi | 4 |
 | Regex | Biểu thức mô tả mẫu chuỗi | 10 |
 | RMS | Độ to trung bình của một đoạn âm thanh | 2 |
 | RTF | Thời gian xử lý ÷ độ dài âm thanh | 8.2 |
 | Sampling 16 kHz | Lấy 16 000 mẫu mỗi giây | 2 |
 | Snap | Bắt dính câu nghe sai vào lệnh hợp lệ | 14 |
+| SNR | Tỉ lệ tín hiệu trên nhiễu (dB) | 9.6 |
+| SpecAugment | Che ngẫu nhiên thời gian/tần số khi train | 9.7 |
 | Transducer (RNN-T) | Kiến trúc nhận dạng giọng nói của Zipformer | 8.1 |
+| Trọng số (weights) | 68,6 triệu con số chứa kiến thức của model | 9.2 |
 | TTS | Chuyển chữ thành giọng nói | 18 |
 | Wake word | Từ đánh thức "Hét ta ơi" | 5, 6 |
 | WER | Tỉ lệ lỗi từ | 20 |
 | Zipformer | Kiến trúc encoder nhẹ, nhanh của Next-gen Kaldi | 8.1 |
+
+---
+
+## 24. Câu hỏi hội đồng và doanh nghiệp hay hỏi
+
+Đáp án dựa trên code và số đo thật. Chỗ nào hệ thống **chưa làm được** thì nói thẳng là chưa làm được, kèm hướng phát triển. Hội đồng đánh giá cao việc biết rõ giới hạn của hệ thống hơn là nói quá.
+
+### 24.1 Người lạ thu âm giọng chủ nhà rồi phát lại thì có bật được thiết bị không?
+**Có thể được. Đây là giới hạn đã biết.** CAM++ chỉ so "vân tay giọng". Nó không phân biệt được giọng nói trực tiếp với giọng phát qua loa (kiểu tấn công này gọi là *replay attack*). HESTA chưa có lớp chống giả giọng (*anti-spoofing / liveness detection*).
+- Những thứ làm việc này khó hơn:
+  - Phải có bản ghi đúng câu "Hét ta ơi" của chủ nhà, đủ rõ, phát gần mic.
+  - Kẻ đó phải ở trong nhà hoặc sát nhà mới phát được tới mic.
+  - Lệnh phải ra trong cùng lượt.
+  - Mọi lệnh vẫn đi qua phân quyền của backend.
+- Hướng phát triển:
+  - Thêm model chống giả giọng (huấn luyện trên bộ dữ liệu ASVspoof).
+  - Hỏi lại một câu ngẫu nhiên trước các lệnh nhạy cảm.
+  - Không cho điều khiển bằng giọng các thiết bị an ninh như khóa cửa hay cửa cuốn, hoặc bắt xác nhận trên app.
+
+### 24.2 Dùng AI nhái giọng (voice cloning) thì sao?
+Giống câu 24.1. Giọng nhân bản đủ tốt có thể vượt qua CAM++, vì CAM++ được thiết kế để nhận ra người, không phải để phát hiện giọng giả. Cách phòng chống cũng giống câu 24.1. Đây là vấn đề chung của mọi hệ thống xác thực bằng giọng nói, kể cả của các hãng lớn.
+
+### 24.3 Mất internet thì trợ lý còn chạy không?
+- **Vẫn chạy trên Pi, không cần mạng**:
+  - nghe "Hét ta ơi";
+  - xác thực giọng;
+  - chuyển giọng thành chữ (Zipformer);
+  - hiểu lệnh.
+- **Cần mạng**:
+  - Gửi lệnh tới thiết bị: lệnh đi qua backend Spring Boot (`backend.base_url`) rồi tới thiết bị qua MQTT. Backend đặt trên server, nên mất mạng thì không điều khiển được.
+  - Đọc câu trả lời bằng gTTS (giọng Google). Câu đã từng đọc được lưu trên đĩa nên vẫn phát được. Câu mới thì không.
+- Hướng khắc phục:
+  - Đổi sang `piper` (TTS chạy offline 100%, đã có sẵn trong cấu hình `tts.primary_engine`).
+  - Cho Pi gửi MQTT trực tiếp tới thiết bị trong mạng LAN khi mất kết nối tới server.
+
+### 24.4 Âm thanh có bị ghi lại hay gửi lên mạng không? (quyền riêng tư)
+- Mic luôn mở, nhưng âm thanh chỉ nằm trong RAM. Cổng âm lượng chỉ giữ 240 ms gần nhất.
+- Chức năng lưu câu lệnh ra đĩa (`save_command_audio`) **mặc định tắt**.
+- Nhận dạng giọng chạy ngay trên Pi, không gửi âm thanh lên Google hay bất kỳ cloud nào. Thứ gửi lên server chỉ là **chữ** của câu lệnh.
+- Khi đăng ký giọng, Pi lưu:
+  - "vân tay giọng" (dãy số) trong `data/voiceprints.json`;
+  - vài đoạn "Hét ta ơi" ngắn làm mẫu so DTW trong `wake_templates/enrolled`.
+- Tất cả nằm trên Pi trong nhà. Xóa người trên web thì xóa luôn hồ sơ đó.
+
+### 24.5 Sao không dùng Google Speech, Whisper hay ChatGPT cho dễ?
+- **Riêng tư**: âm thanh không rời khỏi nhà.
+- **Không tốn phí theo lượt** và chạy được khi mất mạng.
+- **Nhanh**: Zipformer chạy khoảng 0,1 s mỗi câu trên Pi (RTF 0,05). Model Whisper chạy trên Pi chậm hơn nhiều, còn gọi cloud thì mất thêm thời gian gửi đi và nhận về.
+- **Chỉnh được**: model mở nên fine-tune được cho giọng miền Trung và tên thiết bị. Kết quả: WER thực địa giảm từ 17,6% xuống 9,0%.
+
+### 24.6 Hai người cùng nói, hoặc TV đang mở, thì sao?
+- Đã thử: đứng xa 2 m, TV đang mở → đúng lệnh **95,8%** (215 câu). Gần và yên tĩnh là 97,2%.
+- Hai người cùng nói một lúc thì chưa thử. Rất có thể câu bị lẫn và nghe sai, vì hệ thống chỉ có 1 mic, không tách được từng giọng.
+- Hướng phát triển: dùng mic nhiều đầu thu (mic array) có lọc tiếng vọng.
+
+### 24.7 Giọng trẻ em, người già, giọng Bắc, giọng Nam thì sao?
+- Người thật mới thử 5 nam thanh niên miền Trung.
+- Giọng Bắc, giọng Nam và giọng nữ: thử bằng 10 giọng AI ElevenLabs, đúng lệnh 97,7–100%. Số này **không gộp** với kết quả người thật, vì âm thanh AI sạch hơn thực tế.
+- Trẻ em và người già **chưa thử**. Giọng trẻ em cao hơn nhiều so với dữ liệu train, nên có thể kém hơn. Đây là giới hạn cần nêu.
+
+### 24.8 Nghe nhầm "bật" thành "tắt", hoặc nhầm thiết bị, thì sao?
+- Fine-tune giảm lỗi nghe. Phần hiểu lệnh chỉ chấp nhận câu khớp mẫu đủ chắc (độ tin ≥ 68). Bắt dính lệnh (fuzzy) chỉ dùng khi không hiểu được, và cần độ giống ≥ 78.
+- Không hiểu thì máy nói là không hiểu, không đoán bừa.
+- Ở cấu hình đang chạy còn 15/429 câu sai (3,5%), liệt kê đủ ở trang "Cau sai (C)" của `test-overall.xlsx`.
+- Lỡ sai thì người dùng nói lại hoặc sửa trên app. Thiết bị nhạy cảm nên có bước xác nhận (xem câu 24.1).
+
+### 24.9 Trẻ con trong nhà có ra lệnh được không? Có phân quyền theo từng người không?
+**Có, phân quyền theo từng giọng** (mục 26).
+- Chủ nhà bấm nút … cạnh giọng → "Phân quyền thiết bị", chọn từng phòng, từng thiết bị: Không / Chỉ xem / Điều khiển, giống hệt phân quyền tài khoản thành viên.
+- Ví dụ giọng của con chỉ được bật đèn phòng con. Con nói "tắt điều hòa phòng khách" thì máy trả lời "Giọng của … không có quyền điều khiển điều hòa phòng khách" và không gửi lệnh.
+- Ngoài ra backend vẫn kiểm tra quyền của tài khoản chủ nhà mà Pi dùng (`HESTA_USER_ID`), nên quyền cuối cùng là phần giao của 2 lớp.
+- Không muốn trẻ ra lệnh gì cả thì đừng đăng ký giọng trẻ.
+
+### 24.10 Mất bao lâu từ lúc nói xong tới lúc đèn bật?
+| Bước | Thời gian (đo thật) |
+|---|---|
+| So MFCC+DTW | khoảng 40 ms |
+| Chờ im lặng để biết đã nói xong | 0,6 s (cấu hình) |
+| Zipformer chuyển thành chữ | khoảng 0,1 s |
+| gTTS đọc câu trả lời mới | khoảng 0,5 s (câu đã đọc rồi thì lấy từ đĩa) |
+
+Thời gian gửi lệnh qua backend và MQTT phụ thuộc mạng, chưa đo riêng.
+
+### 24.11 Đổi tên phòng hay thêm thiết bị mới có phải train lại không?
+**Không.** Danh sách thiết bị và kịch bản được tải lại từ database mỗi 60 giây (`device_directory.refresh_interval_seconds`). Phần hiểu lệnh tự khớp theo tên mới. Chỉ khi tên quá lạ (từ nước ngoài, tên riêng) mà model hay nghe sai thì mới thêm vào `hotwords` để Zipformer ưu tiên. Việc này chỉ sửa cấu hình, không train lại.
+
+### 24.12 Chi phí khi triển khai cho nhiều nhà?
+- Mỗi nhà một Orange Pi tự xử lý giọng nói. Không thuê GPU cloud, không trả phí theo lượt gọi.
+- Model dùng khoảng 200 MB RAM, nạp mất 2,6 s, chạy khoảng 0,1 s mỗi câu.
+- Server chỉ nhận chữ, nên tải server rất nhẹ khi số nhà tăng.
+
+### 24.13 Vì sao chỉ đạt 96,5%, không phải 100%?
+- 15 câu sai chủ yếu thuộc 2 nhóm:
+  - "Hỏi trạng thái" (83,3%): câu hỏi đa dạng, mẫu câu chưa phủ hết.
+  - Câu nói tự nhiên, dùng từ địa phương.
+- Mỗi câu sai đều được ghi lại kèm chữ model nghe ra, nên biết chính xác cần thêm mẫu câu nào.
+- Không hệ thống nhận dạng giọng nói nào đạt 100% trong điều kiện thật.
+
+### 24.14 Chỉ 5 người test thì có đủ tin cậy không?
+- Đây là giới hạn, nên nói thẳng. Bù lại có nhiều nguồn khác:
+  - 429 câu thật ở 2 điều kiện;
+  - 430 câu giọng AI;
+  - tập test công khai VN-SLU 2 401 câu, model chưa từng học (WER 13,4% → 6,3%);
+  - giọng nữ Huế;
+  - 725 lượt so giọng cho xác thực.
+- Cả 5 người test đều chưa từng có giọng trong dữ liệu train, trừ Đức. Đức được tách riêng thành nhóm "đã nghe".
+- Toàn bộ file ghi âm và script chấm đều lưu lại, chạy lại được trước hội đồng.
+
+### 24.15 Lấy dữ liệu train từ đâu? Có vi phạm bản quyền không?
+- Dùng các bộ dữ liệu công khai: VN-SLU, ViMD, LSVSC trên HuggingFace, tiếng ồn MUSAN, cộng 193 câu tự thu bằng mic Pi.
+- Dùng cho mục đích nghiên cứu trong đồ án.
+- Nếu thương mại hóa thì cần kiểm tra lại giấy phép từng bộ, hoặc thay bằng dữ liệu tự thu có sự đồng ý của người nói.
+
+### 24.16 TV phát câu "Hét ta ơi" thì máy có thức không?
+- Lớp 1 và lớp 2 có thể cho qua, vì nghe đúng âm thanh và đúng chữ.
+- Nhưng lớp 3 (CAM++) chặn lại, vì giọng trên TV không phải giọng chủ nhà đã đăng ký.
+- Trước khi đăng ký giọng, máy thức 134/150 lần khi gọi. Sau khi đăng ký thì thức 125/125 lần với chủ nhà. Người lạ lọt 7/600 (1,2%) ở ngưỡng 0,65.
+
+### 24.17 Pi khởi động lại hay mất điện thì mất gì?
+- **Còn**: hồ sơ giọng, mẫu wake word, cấu hình (lưu trên thẻ nhớ); lịch kịch bản (lưu trong database ở backend).
+- **Mất**: hẹn giờ bằng giọng nói đang chạy, vì chỉ nằm trong RAM (mục 16); ngữ cảnh hội thoại 45 s gần nhất.
+- Dịch vụ tự chạy lại khi Pi khởi động.
+
+### 24.18 Sao không cho AI (LLM) tự hiểu mọi câu cho thông minh hơn?
+- Trên Pi không đủ sức chạy LLM nhanh. Gọi LLM trên cloud thì lại cần mạng, tốn phí và chậm hơn.
+- Bộ luật + fuzzy chạy nhẹ trên CPU của Pi và cho kết quả **đoán trước được**: cùng một câu luôn ra cùng một lệnh. Điều này quan trọng khi điều khiển thiết bị thật.
+- Đánh đổi là câu quá lạ thì không hiểu. Đó là lý do nhóm "Hỏi trạng thái" còn thấp.
+- Hướng phát triển: dùng một model nhỏ chạy trên máy làm phương án dự phòng cho câu không khớp luật.
+
+---
+
+## 25. Các model và thuật toán: dùng làm gì, lấy gì ra, huấn luyện thế nào
+
+Tóm tắt từng "bộ não" trong hệ thống. Chỉ có 2 model AI thật sự (Zipformer và CAM++). Các bước còn lại là thuật toán hoặc bộ luật, không cần huấn luyện.
+
+| # | Thành phần | Loại | Dùng làm gì | Đầu vào → đầu ra | Huấn luyện |
+|---|---|---|---|---|---|
+| 1 | MFCC + DTW | Thuật toán so mẫu | Wake word lớp 1: có giống "Hét ta ơi" không | Âm thanh → 1 điểm khoảng cách | Không train. Chỉ lưu vài câu mẫu khi đăng ký giọng |
+| 2 | **Zipformer** (transducer) | Model AI nhận dạng giọng nói | Wake word lớp 2 (đọc câu gọi thành chữ) và nghe câu lệnh | Âm thanh 16 kHz → chữ tiếng Việt | Model gốc khoảng 70 000 giờ (nhà phát hành). Em fine-tune thêm 2 lượt (mục 9) |
+| 3 | **CAM++** | Model AI nhận dạng người nói | Wake word lớp 3: có phải giọng chủ nhà không, là ai | Âm thanh → vân tay giọng 192 số → điểm giống 0–1 | Train sẵn bởi nhóm 3D-Speaker. Em **không train lại**, chỉ đăng ký giọng |
+| 4 | Bộ hiểu lệnh (intent) | Bộ luật + rapidfuzz | Từ chữ ra lệnh: hành động, thiết bị, phòng, giá trị | Chữ → lệnh có cấu trúc | Không train. Viết mẫu câu trong `config/intents_vi.json` |
+| 5 | Bắt dính lệnh (snap) | Fuzzy match | Câu nghe sai → câu lệnh hợp lệ gần nhất | Chữ → câu lệnh chuẩn (nếu giống ≥ 78) | Không train. Tập câu sinh tự động từ danh sách thiết bị |
+| 6 | gTTS | Dịch vụ của Google | Đọc câu trả lời | Chữ → file mp3 | Không train (dùng dịch vụ có sẵn) |
+
+### 25.1 MFCC + DTW (không phải model AI)
+- **Dùng làm gì**: bộ lọc rẻ nhất cho wake word, chạy trên mọi đoạn có tiếng nói. Mục tiêu là loại 99% âm thanh không liên quan trước khi gọi model AI.
+- **Lấy gì ra**: MFCC biến mỗi khung 25 ms thành 12 số mô tả hình dạng phổ. DTW ghép chuỗi khung của câu mới với câu mẫu, rồi trả về **khoảng cách trung bình**. Khoảng cách ≤ 12,5 thì cho qua.
+- **"Huấn luyện"**: không có. Lúc đăng ký giọng, máy chọn vài câu "Hét ta ơi" có độ dài gần trung vị, lưu vào `wake_templates/enrolled/` làm mẫu (`install_templates`, `app/speaker_admin.py`).
+- **Ưu, nhược**: rất nhanh (khoảng 40 ms) và không cần GPU. Nhưng dễ nhầm câu có âm gần giống, nên phải có lớp 2 và lớp 3 phía sau.
+- Chi tiết: mục 5.
+
+### 25.2 Zipformer: nhận dạng giọng nói (STT)
+- **Dùng làm gì**:
+  1. Đọc câu gọi thành chữ để chắc đó là "Hét ta" (wake word lớp 2).
+  2. Nghe câu lệnh sau "Dạ, em nghe".
+- **Lấy gì ra**: chữ tiếng Việt. Bên trong:
+  - âm thanh → 80 dải fbank mỗi 10 ms;
+  - **encoder** biến mỗi khung thành biểu diễn;
+  - **decoder** nhớ các mảnh từ đã sinh;
+  - **joiner** đoán mảnh từ tiếp theo (BPE token trong `tokens.txt`);
+  - giải mã bằng `modified_beam_search` (giữ 4 giả thuyết), có cộng điểm cho **hotwords** như tên thiết bị.
+- **Kích thước**: 68,6 triệu tham số (trọng số). Bản int8 trên Pi: encoder 72,8 MB, dùng khoảng 200 MB RAM, khoảng 0,1 s mỗi câu.
+- **Huấn luyện**:
+  - **Model gốc** (sherpa-onnx-zipformer-vi, 2025): nhà phát hành train trên khoảng 70 000 giờ tiếng Việt. Em tải về dùng, không train từ đầu.
+  - **Fine-tune lượt 1**: 92,3 giờ (VN-SLU + ViMD + LSVSC), trộn tiếng ồn MUSAN và SpecAugment. 4 epoch trên RTX 3050, khoảng 2 giờ mỗi epoch.
+  - **Fine-tune lượt 2**: 193 câu tên thiết bị thu bằng mic Pi, cộng 8 giờ dữ liệu cũ, 3 epoch.
+  - **Nhãn dùng**: chỉ cặp (âm thanh, câu chữ đúng). Không dùng nhãn ý định hay giới tính.
+  - **Hàm mục tiêu**: pruned RNN-T loss (thư viện k2). Model được chỉnh để tăng xác suất ra đúng câu chữ.
+  - **Xuất model**: lấy trung bình trọng số các epoch, xuất ONNX, lượng tử int8.
+- **Kết quả**: thực địa 429 câu, WER 17,6% → 9,0%; VN-SLU 2 401 câu, 13,4% → 6,3%.
+- Chi tiết: mục 8 và 9.
+
+### 25.3 CAM++: nhận dạng người nói
+- **Dùng làm gì**: trả lời câu hỏi "đây có phải một trong các giọng chủ nhà đã đăng ký không, và là ai". Chạy ngay trên câu "Hét ta ơi".
+- **Lấy gì ra**: một **vân tay giọng** (embedding) gồm **192 số** cho mỗi đoạn âm thanh. Máy so độ giống cosin giữa vân tay câu gọi và hồ sơ từng người (trung bình vân tay các câu lúc đăng ký), lấy người giống nhất. Điểm ≥ 0,65 thì chấp nhận.
+- **Huấn luyện**:
+  - Nhóm 3D-Speaker (Alibaba DAMO) **train sẵn** trên dữ liệu tiếng Trung và tiếng Anh (theo tên file `..._sv_zh_en_16k-common_advanced.onnx`). Mục tiêu khi train: vân tay của cùng một người gần nhau, của hai người khác nhau xa nhau.
+  - Em **không train lại**, vì đặc điểm giọng (độ dày, âm sắc) ít phụ thuộc ngôn ngữ.
+  - "Đăng ký giọng" **không phải là train**: chỉ tính vân tay 3 câu dài và 5 câu "Hét ta ơi" rồi lưu lại (`data/voiceprints.json`). Code có sẵn chức năng **tự học thêm** câu gọi có điểm cao khi có lệnh theo sau (tối đa 30 câu), nhưng đang **tắt** (`learn_wake: false`).
+  - Phần em làm là **chọn ngưỡng**: đo trên 5 người (725 lượt so), chọn 0,65. Chủ nhà được nhận 125/125, người lạ lọt 7/600.
+- Chi tiết: mục 7.
+
+### 25.4 Bộ hiểu lệnh và bắt dính lệnh (không phải model AI)
+- **Dùng làm gì**: biến chữ thành lệnh. Ví dụ "tắt đèn phòng khách" → hành động TURN_OFF, loại `light`, phòng "phòng khách".
+- **Cách làm**:
+  1. Chuẩn hóa chữ.
+  2. Tách câu ghép.
+  3. So với các mẫu câu trong `intents_vi.json` bằng rapidfuzz (độ tin ≥ 68).
+  4. Tách phòng, tên riêng, giá trị (nhiệt độ, độ sáng, màu).
+  5. Không hiểu thì thử **bắt dính** vào câu lệnh hợp lệ gần nhất (≥ 78).
+- **Vì sao không dùng model AI cho bước này**: chạy nhẹ trên Pi, kết quả đoán trước được, dễ sửa (thêm 1 mẫu câu là xong). Nhờ STT đã fine-tune, chữ đầu vào đúng hơn nên bộ luật hiểu đúng hơn: 80,2% → 96,5% đúng lệnh.
+- Chi tiết: mục 10–14.
+
+### 25.5 gTTS: đọc câu trả lời
+- **Dùng làm gì**: đọc câu trả lời như "Đã tắt đèn phòng khách".
+- **Lấy gì ra**: file mp3 giọng Google. Câu đã đọc được lưu đĩa để lần sau phát ngay.
+- **Huấn luyện**: không. Đây là dịch vụ có sẵn và cần internet. Có thể đổi sang Piper (offline) trong cấu hình.
+- Chi tiết: mục 18.
+
+---
+
+## 26. Phân quyền theo giọng nói
+
+**Ý tưởng**: mỗi giọng chủ nhà đã đăng ký có quyền riêng với từng thiết bị, theo đúng mô hình phân quyền tài khoản thành viên. Giọng của Việt chỉ điều khiển được thiết bị phân cho Việt. Thiết bị khác thì máy trả lời "không có quyền" và **không gửi lệnh**.
+
+### 26.1 Ba mức quyền (giống tài khoản)
+| Mức | Điều khiển | Hỏi trạng thái |
+|---|---|---|
+| Không (NONE) | Không | Không |
+| Chỉ xem (VIEW) | Không | Có |
+| Điều khiển (CONTROL) | Có | Có |
+
+- **Toàn bộ nhà** (scope ALL): điều khiển mọi thiết bị. Đây là mặc định cho giọng mới và giọng cũ.
+- **Tùy chỉnh** (scope CUSTOM): mức của thiết bị lấy theo mức riêng của thiết bị nếu có, không thì theo mức của phòng, không thì là Không.
+- **Kịch bản**: chạy được khi giọng có quyền Điều khiển với **mọi** thiết bị trong kịch bản.
+- **Hẹn giờ**: kiểm tra quyền ngay lúc đặt. Lúc tới giờ cũng kiểm tra lại, nên đổi quyền sau khi đặt vẫn có hiệu lực.
+- **Lệnh nhiều thiết bị** ("tắt tất cả đèn"): chỉ chạy các thiết bị được phép. Thiết bị còn lại được ghi là không có quyền.
+
+### 26.2 Cách dùng trên web
+Cài đặt → Giọng nói → bấm **…** cạnh tên giọng → **Phân quyền thiết bị**. Chọn "Toàn bộ nhà" hoặc "Tùy chỉnh" rồi chọn mức cho từng phòng, từng thiết bị, rồi bấm **Lưu quyền**. Chỉ chủ nhà mới làm được.
+
+### 26.3 Luồng chạy
+1. Edge xác thực giọng câu gọi bằng CAM++ và biết tên người nói (ví dụ "Việt").
+2. Edge gửi chữ của câu lệnh **kèm tên giọng** (`speaker`) tới server (`VoiceServerClient.process`, `app/edge_runner.py`).
+3. Server đặt tên giọng vào ngữ cảnh của lượt xử lý (`voice_access.current_speaker`, một ContextVar). Câu ghép chạy song song vẫn mang theo ngữ cảnh này.
+4. Trước khi gửi lệnh tới từng thiết bị, pipeline tra mức quyền (`level_for_current`). Thiết bị không đủ quyền thì không gửi, ghi `ACCESS_DENIED`, và máy đọc câu "Giọng của Việt không có quyền điều khiển …".
+5. Backend vẫn kiểm tra quyền tài khoản như cũ (lớp thứ 2).
+
+### 26.4 Code
+- `app/voice_access.py`: lưu và đọc quyền (`data/voice_access.json` trên Pi, không đụng database), quy tắc tính mức quyền, ContextVar giọng đang nói.
+- `app/speaker_api.py`: API `GET` và `PUT /api/voice/speaker/access` (chỉ chủ nhà). Xóa giọng thì xóa luôn quyền của giọng đó.
+- `app/pipeline.py`: kiểm tra quyền ở 4 chỗ:
+  - gửi lệnh thiết bị;
+  - kịch bản (`_voice_scene_allowed`);
+  - hẹn giờ;
+  - hỏi trạng thái (`_voice_viewable`).
+- `app/edge_runner.py`: gửi tên giọng đã xác thực (`command_speaker`).
+- Web: `frontend_hesta/src/components/member/VoiceAccessPanel.tsx`. Panel này dùng lại đúng bộ chỉnh quyền `AccessEditor` của tài khoản thành viên. Menu … ở `VoiceOwnerSection.tsx`.
+- Test: `tests/test_voice_access.py` (18 test).
+  - Giọng Việt bật được đèn phòng khách, nhưng bị chặn với đèn phòng ngủ và backend không nhận lệnh nào.
+  - Mức Chỉ xem: hỏi được trạng thái nhưng không điều khiển được.
+  - Kịch bản có thiết bị ngoài quyền bị chặn.
+  - Hẹn giờ bị chặn lúc đặt.
+  - Câu ghép chỉ chạy phần được phép.
+  - Giọng chủ nhà không phân quyền vẫn toàn quyền.
+  - Lệnh từ nút trên web (không có giọng) không bị ảnh hưởng.
+
+### 26.5 Giới hạn
+- Phân quyền giọng chỉ chắc chắn khi **xác thực giọng đang bật**. Khi tắt, máy không biết ai đang nói nên không áp được.
+- Vẫn chịu rủi ro nhận nhầm người của CAM++ (mục 24.1, 24.2). Nếu giọng A bị nhận thành B, lệnh chạy theo quyền của B.
+

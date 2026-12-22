@@ -167,6 +167,8 @@ def api(tmp_path, monkeypatch):
     ver = SpeakerVerifier(cfg, embedder=_embedder)
     monkeypatch.setattr(speaker_api._state, "store", store)
     monkeypatch.setattr(speaker_api._state, "verifier", ver)
+    from app.voice_access import VoiceAccessStore
+    monkeypatch.setattr(speaker_api._state, "access", VoiceAccessStore(tmp_path / "data" / "voice_access.json"))
     roles = {"owner-token": {HOME: "OWNER"}, "member-token": {HOME: "MEMBER"}}
 
     async def fake_roles(auth):
@@ -288,6 +290,36 @@ def test_api_limits_owner_count(api):
     r = client.post("/api/voice/speaker/capture",
                     json={"homeId": HOME, "name": "Mới", "kind": "enroll", "index": 1}, headers=OWNER)
     assert r.status_code == 200
+
+
+def test_api_voice_access_roundtrip(api):
+    client, store, ver = api
+    clip = np.concatenate([_silence(0.4), _speech(3.0)])
+    ver.enroll("Việt", [clip])
+    q = {"homeId": HOME, "name": "Việt"}
+    # mặc định: toàn quyền
+    r = client.get("/api/voice/speaker/access", params=q, headers=OWNER)
+    assert r.status_code == 200 and r.json()["scope"] == "ALL"
+    body = {"homeId": HOME, "name": "Việt", "scope": "CUSTOM",
+            "rooms": [{"roomId": "room-pk", "level": "CONTROL"}, {"roomId": "room-pn", "level": "NONE"}],
+            "devices": [{"deviceId": "ac-pn", "level": "VIEW"}]}
+    # thành viên không phải chủ nhà: không xem, không sửa được
+    assert client.get("/api/voice/speaker/access", params=q, headers=MEMBER).status_code == 403
+    assert client.put("/api/voice/speaker/access", json=body, headers=MEMBER).status_code == 403
+    r = client.put("/api/voice/speaker/access", json=body, headers=OWNER)
+    assert r.status_code == 200 and r.json()["scope"] == "CUSTOM"
+    got = client.get("/api/voice/speaker/access", params=q, headers=OWNER).json()
+    assert {x["roomId"]: x["level"] for x in got["rooms"]} == {"room-pk": "CONTROL", "room-pn": "NONE"}
+    assert got["devices"] == [{"deviceId": "ac-pn", "level": "VIEW"}]
+    people = client.get("/api/voice/speaker", params={"homeId": HOME}, headers=OWNER).json()["people"]
+    assert [p["accessScope"] for p in people if p["name"] == "Việt"] == ["CUSTOM"]
+    # dữ liệu sai → 400; người chưa đăng ký → 404
+    bad = dict(body, rooms=[{"roomId": "room-pk", "level": "ADMIN"}])
+    assert client.put("/api/voice/speaker/access", json=bad, headers=OWNER).status_code == 400
+    assert client.put("/api/voice/speaker/access", json=dict(body, name="Ai"), headers=OWNER).status_code == 404
+    # xóa giọng → xóa luôn phân quyền
+    assert client.delete("/api/voice/speaker/people/Việt", params={"homeId": HOME}, headers=OWNER).status_code == 200
+    assert speaker_api.get_access_store().get("Việt") is None
 
 
 def test_api_edge_offline(tmp_path, monkeypatch):

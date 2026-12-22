@@ -49,6 +49,7 @@ class DeviceInfo:
     settings: dict[str, Any] = field(default_factory=dict)
     status: str = "ONLINE"
     current_state: dict[str, Any] = field(default_factory=dict)
+    room_id: str = ""
 
 
 # Ngữ cảnh ánh sáng gợi ý mặc định (Built-in Mood Presets) đồng bộ với Frontend
@@ -288,6 +289,7 @@ class DeviceDirectory:
                         settings=dev_settings,
                         status=dev_status,
                         current_state=dev_current_state,
+                        room_id=str(dev.get("roomId") or ""),
                     )
                     key = (info.home_id, info.room_name, t)
                     if key not in cache:

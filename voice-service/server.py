@@ -222,6 +222,8 @@ class VoiceCommandRequest(BaseModel):
     userId: str = ""
     # true khi text đến từ STT offline (edge/Whisper): cho phép "bắt dính" câu nghe sai vào lệnh hợp lệ
     fuzzySnap: bool = False
+    # Tên giọng chủ nhà đã xác thực (edge gửi) → áp phân quyền của giọng đó (data/voice_access.json)
+    speaker: str = ""
 
 
 class VoiceCommandResponse(BaseModel):
@@ -428,7 +430,8 @@ async def process_voice_command(
     req_home_id = request.homeId or pipeline.home_id or os.environ.get("HESTA_HOME_ID", "")
     user_id = request.userId or (x_user_id or "") or os.environ.get("HESTA_USER_ID", "")
 
-    logger.info("Processing command: '%s' (homeId=%s, userId=%s)", text, req_home_id, user_id or "anonymous")
+    logger.info("Processing command: '%s' (homeId=%s, userId=%s, speaker=%s)", text, req_home_id,
+                user_id or "anonymous", request.speaker or "-")
 
     try:
         # Chạy pipeline đồng bộ trong worker thread để không bao giờ block event loop (Camera MJPEG / /health)
@@ -438,6 +441,7 @@ async def process_voice_command(
             user_id=user_id,
             home_id=req_home_id,
             snap=request.fuzzySnap,
+            speaker=request.speaker.strip(),
         )
     except Exception as e:
         logger.exception("Pipeline error")
