@@ -19,7 +19,7 @@ from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel
 
 from app.speaker_admin import (
-    CAPTURE_LIMITS, ENROLL_PROMPTS, MIN_ENROLL_OK, MIN_WAKE_OK, SR, WAKE_PROMPTS,
+    CAPTURE_LIMITS, ENROLL_PROMPTS, MAX_PEOPLE, MIN_ENROLL_OK, MIN_WAKE_OK, SR, WAKE_PROMPTS,
     SpeakerAdminStore, check_clip, wake_text_ok,
 )
 
@@ -143,6 +143,15 @@ def _people(verifier) -> list[dict[str, Any]]:
     return out
 
 
+def full_for_new_name(verifier, name: str) -> bool:
+    """True khi đã đủ MAX_PEOPLE giọng và `name` là người mới (thu lại giọng cũ vẫn được)."""
+    people = list(verifier.speakers)
+    return name not in people and len(people) >= MAX_PEOPLE
+
+
+FULL_MSG = f"Đã đủ {MAX_PEOPLE} giọng chủ nhà. Hãy xóa bớt một giọng trước khi thêm người mới."
+
+
 def build_router(get_stt: Callable[[], Any] | None = None) -> APIRouter:
     router = APIRouter(prefix="/api/voice/speaker")
 
@@ -183,6 +192,7 @@ def build_router(get_stt: Callable[[], Any] | None = None) -> APIRouter:
             "people": _people(verifier),
             "prompts": {"enroll": ENROLL_PROMPTS, "wake": WAKE_PROMPTS},
             "minEnroll": MIN_ENROLL_OK, "minWake": MIN_WAKE_OK,
+            "maxPeople": MAX_PEOPLE,
         }
 
     @router.put("/enabled")
@@ -207,6 +217,8 @@ def build_router(get_stt: Callable[[], Any] | None = None) -> APIRouter:
         prompts = {"enroll": ENROLL_PROMPTS, "wake": WAKE_PROMPTS}.get(req.kind)
         if prompts is None or not 1 <= req.index <= len(prompts):
             raise HTTPException(400, "Câu mẫu không hợp lệ")
+        if full_for_new_name(await asyncio.to_thread(get_verifier), name):
+            raise HTTPException(409, FULL_MSG)
         get_store().hold()
         audio, ctx = await _capture(req.kind)
         get_store().hold()
@@ -227,6 +239,8 @@ def build_router(get_stt: Callable[[], Any] | None = None) -> APIRouter:
         await require_role(authorization, req.homeId, owner=True)
         store = get_store()
         name = req.name.strip()
+        if full_for_new_name(await asyncio.to_thread(get_verifier), name):
+            raise HTTPException(409, FULL_MSG)
         enroll, wake, segs = store.load_session(name)
         if len(enroll) < MIN_ENROLL_OK or len(wake) < MIN_WAKE_OK:
             raise HTTPException(400, f"Cần ít nhất {MIN_ENROLL_OK} câu dài và {MIN_WAKE_OK} câu \"Hét ta ơi\" "
@@ -235,6 +249,8 @@ def build_router(get_stt: Callable[[], Any] | None = None) -> APIRouter:
         def _do() -> dict:
             v = get_verifier()
             with _state.lock:
+                if full_for_new_name(v, name):      # kiểm tra lại trong khóa (2 tab cùng lưu)
+                    raise HTTPException(409, FULL_MSG)
                 v.remove(name)
                 v.enroll(name, enroll)
                 n_wake = v.enroll(name, wake, wake=True)

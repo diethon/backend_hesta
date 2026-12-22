@@ -106,6 +106,10 @@ def main() -> None:
     if args.remove:
         print("Đã xoá." if ver.remove(args.remove) else "Không có người này.")
     if args.add:
+        from app.speaker_admin import MAX_PEOPLE
+        if args.add not in ver.speakers and len(ver.speakers) >= MAX_PEOPLE:
+            print(f"✗ Đã đủ {MAX_PEOPLE} giọng chủ nhà ({', '.join(ver.speakers)}). Xóa bớt bằng --remove trước.")
+            return
         if args.from_wavs is not None:
             files = [f for pat in args.from_wavs for f in sorted(glob.glob(pat))]
             clips = [_read_wav(f) for f in files]

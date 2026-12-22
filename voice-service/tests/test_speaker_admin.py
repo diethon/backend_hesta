@@ -265,6 +265,31 @@ def test_api_capture_rejects_bad_input(api):
                                                             "index": 1}, headers=OWNER).status_code == 400
 
 
+def test_api_limits_owner_count(api):
+    client, store, ver = api
+    clip = np.concatenate([_silence(0.4), _speech(3.0)])
+    for i in range(speaker_api.MAX_PEOPLE):
+        ver.enroll(f"p{i}", [clip])
+    body = client.get("/api/voice/speaker", params={"homeId": HOME}, headers=OWNER).json()
+    assert body["maxPeople"] == speaker_api.MAX_PEOPLE == 5 and len(body["people"]) == 5
+    # người thứ 6: chặn ngay câu thu đầu tiên và cả khi lưu
+    r = client.post("/api/voice/speaker/capture",
+                    json={"homeId": HOME, "name": "Mới", "kind": "enroll", "index": 1}, headers=OWNER)
+    assert r.status_code == 409 and "5 giọng" in r.json()["detail"]
+    r = client.post("/api/voice/speaker/enroll/finish", json={"homeId": HOME, "name": "Mới"}, headers=OWNER)
+    assert r.status_code == 409
+    # thu lại giọng của người đã có vẫn được
+    r = client.post("/api/voice/speaker/capture",
+                    json={"homeId": HOME, "name": "p0", "kind": "enroll", "index": 1}, headers=OWNER)
+    assert r.status_code == 200 and r.json()["ok"]
+    # xóa bớt 1 người → thêm người mới được
+    assert client.delete("/api/voice/speaker/people/p4", params={"homeId": HOME},
+                         headers=OWNER).status_code == 200
+    r = client.post("/api/voice/speaker/capture",
+                    json={"homeId": HOME, "name": "Mới", "kind": "enroll", "index": 1}, headers=OWNER)
+    assert r.status_code == 200
+
+
 def test_api_edge_offline(tmp_path, monkeypatch):
     store = _store(tmp_path)
     monkeypatch.setattr(speaker_api._state, "store", store)
