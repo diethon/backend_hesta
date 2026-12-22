@@ -27,7 +27,8 @@ from app.stt import SpeechToText, STTConfig, STTResult
 from app.device_directory import DeviceDirectory, DeviceDirectoryConfig
 from app.scene_directory import SceneDirectory, SceneDirectoryConfig
 from app.intent import IntentMapper, IntentConfig, IntentResult
-from app.dispatcher import Dispatcher, DispatchConfig, DispatchBatchResult, SceneDispatchResult
+from app.dispatcher import Dispatcher, DispatchConfig, DispatchBatchResult, DispatchResult, SceneDispatchResult
+from app import voice_access
 from app.dialogue_state import DialogueState
 from app.splitter import split_compound_command, combine_command_messages
 from app.text_normalize import polish_transcript, strip_vietnamese_tones
@@ -123,6 +124,45 @@ class VoicePipeline:
         self.home_id = home_id
         self.timer_manager = VoiceTimerManager()
         self.command_snapper = CommandSnapper()
+        # Phân quyền theo giọng (data/voice_access.json); test có thể thay bằng store riêng
+        self.voice_access = voice_access.default_store()
+
+    # ---- phân quyền theo giọng nói ----
+    def _voice_level(self, dev: Any) -> str:
+        return voice_access.level_for_current(dev.device_id, getattr(dev, "room_id", ""), store=self.voice_access)
+
+    def _voice_denied_result(self, text: str, intent: Any, t_start: float, step_durations: dict[str, float],
+                             what: str, verb: str = "điều khiển") -> PipelineResult:
+        speaker = voice_access.current_speaker.get() or ""
+        who = f"Giọng của {speaker}" if speaker else "Bạn"
+        return PipelineResult(
+            success=False,
+            message=f"{who} không có quyền {verb} {what}.",
+            transcript=text,
+            intent=intent,
+            error_code="ACCESS_DENIED",
+            status="ACCESS_DENIED",
+            total_duration_ms=round((time.perf_counter() - t_start) * 1000, 1),
+            step_durations=step_durations,
+        )
+
+    def _voice_viewable(self, devs: list) -> list:
+        return [d for d in devs if voice_access.at_least(self._voice_level(d), "VIEW")]
+
+    def _voice_scene_allowed(self, scene: Any, home_id: str) -> bool:
+        """Giọng chạy được kịch bản khi có quyền CONTROL với mọi thiết bị trong kịch bản."""
+        if not voice_access.current_speaker.get():
+            return True
+        ids = [str(a.get("deviceId") or "") for a in (getattr(scene, "actions", None) or []) if a.get("deviceId")]
+        if not ids:
+            return True
+        try:
+            rooms = {d.device_id: getattr(d, "room_id", "")
+                     for d in self.device_directory.get_all_devices(home_id=home_id, include_sensors=True)}
+        except Exception:
+            rooms = {}
+        return all(voice_access.at_least(
+            voice_access.level_for_current(i, rooms.get(i, ""), store=self.voice_access), "CONTROL") for i in ids)
 
     @classmethod
     def from_config(cls, config_path: str | Path,
@@ -333,6 +373,9 @@ class VoicePipeline:
             )
 
         mode = "DEACTIVATE" if intent.action in ("DEACTIVATE_SCENE", "TURN_OFF", "STOP", "CLOSE") else "ACTIVATE"
+        if not self._voice_scene_allowed(scene, home_id or scene.home_id):
+            return self._voice_denied_result(text, intent, t_start, step_durations, f"kịch bản {scene.name}",
+                                             verb="tắt" if mode == "DEACTIVATE" else "bật")
         intent.action = "DEACTIVATE_SCENE" if mode == "DEACTIVATE" else "ACTIVATE_SCENE"
         intent.device_type = "scene"
         intent.scene_query = scene.name
@@ -458,6 +501,12 @@ class VoicePipeline:
                 # Thử lấy điều hòa có đọc nhiệt độ trong phòng nếu không có cảm biến riêng
                 sensors = self.device_directory.resolve(target_room, "air_conditioner", home_id=home_id, is_all=True)
 
+            if sensors and voice_access.current_speaker.get():
+                visible = self._voice_viewable(sensors)
+                if not visible:
+                    metric_vi = "độ ẩm" if metric == "humidity" else "nhiệt độ"
+                    return self._voice_denied_result(text, intent, t_start, step_durations, f"{metric_vi} {target_room}".strip(), verb="xem")
+                sensors = visible
             temp_val = None
             hum_val = None
             source_label = ""
@@ -512,6 +561,8 @@ class VoicePipeline:
             else:
                 candidates = self.device_directory.get_all_devices(home_id=home_id, include_sensors=False)
 
+            if voice_access.current_speaker.get():
+                candidates = self._voice_viewable(candidates)
             active_devs = [
                 d for d in candidates
                 if str(d.status).upper() != "OFFLINE" and self.device_directory.is_device_active(d) is True
@@ -542,6 +593,12 @@ class VoicePipeline:
             target_room, target_type, home_id=home_id, device_name_hint=hint, is_all=True
         )
         type_vi = DEVICE_TYPE_VI.get(target_type, target_type)
+        if devs and voice_access.current_speaker.get():
+            visible = self._voice_viewable(devs)
+            if not visible:
+                what = f"{type_vi} {target_room}".strip() if target_type != "all" else (f"thiết bị {target_room}".strip())
+                return self._voice_denied_result(text, intent, t_start, step_durations, what, verb="xem")
+            devs = visible
         if not devs:
             msg = f"Không tìm thấy {type_vi} nào ở {target_room}." if target_room else f"Không tìm thấy {type_vi} nào trong nhà."
             return PipelineResult(
@@ -694,6 +751,9 @@ class VoicePipeline:
                         total_duration_ms=round((time.perf_counter() - t_start) * 1000, 1),
                         step_durations=step_durations,
                     )
+                if not self._voice_scene_allowed(resolved_scene, home_id):
+                    return self._voice_denied_result(text, preview_intent, t_start, step_durations,
+                                                     f"kịch bản {resolved_scene.name}", verb="hẹn giờ")
                 # Chuẩn hóa câu lệnh hẹn giờ sang đúng tên kịch bản thực tế trong nhà (VD: "đi ngủ" -> "Chúc ngủ ngon")
                 scene_verb = "tắt" if preview_intent.action == "DEACTIVATE_SCENE" else "bật"
                 inner_cmd = f"{scene_verb} kịch bản {resolved_scene.name}"
@@ -729,6 +789,10 @@ class VoicePipeline:
                         total_duration_ms=round((time.perf_counter() - t_start) * 1000, 1),
                         step_durations=step_durations,
                     )
+                if not any(voice_access.at_least(self._voice_level(d), "CONTROL") for d in p_devs):
+                    where = f" {p_room}" if p_room else ""
+                    return self._voice_denied_result(text, preview_intent, t_start, step_durations,
+                                                     f"{p_type_vi}{where}", verb="hẹn giờ")
                 if len(p_devs) > 1 and not p_is_all:
                     p_rooms = sorted({d.room_name for d in p_devs if d.room_name})
                     if len(p_rooms) > 1:
@@ -767,7 +831,8 @@ class VoicePipeline:
                     delay_seconds=delay_seconds,
                     command_text=inner_cmd,
                     description=inner_cmd,
-                    callback=lambda cmd=inner_cmd, uid=user_id, hid=home_id: self.process_text(cmd, user_id=uid, home_id=hid),
+                    callback=lambda cmd=inner_cmd, uid=user_id, hid=home_id, spk=(voice_access.current_speaker.get() or ""):
+                        self.process_text(cmd, user_id=uid, home_id=hid, speaker=spk),
                 )
             except (ValueError, RuntimeError) as exc:
                 return PipelineResult(
@@ -819,7 +884,8 @@ class VoicePipeline:
                 delay_seconds=delay_seconds,
                 command_text=inverse_cmd,
                 description=inverse_cmd,
-                callback=lambda cmd=inverse_cmd, uid=user_id, hid=home_id: self.process_text(cmd, user_id=uid, home_id=hid),
+                callback=lambda cmd=inverse_cmd, uid=user_id, hid=home_id, spk=(voice_access.current_speaker.get() or ""):
+                    self.process_text(cmd, user_id=uid, home_id=hid, speaker=spk),
             )
         except (ValueError, RuntimeError) as exc:
             return PipelineResult(
@@ -1354,12 +1420,24 @@ class VoicePipeline:
                     needs_follow_up=True,
                 )
 
-        # 4. Dispatch
+        # 4. Dispatch (thiết bị giọng này không có quyền CONTROL thì không gửi, ghi ACCESS_DENIED)
         t0 = time.perf_counter()
         device_ids = [d.device_id for d in devices]
+        voice_denied = [d.device_id for d in devices if not voice_access.at_least(self._voice_level(d), "CONTROL")]
+        allowed_ids = [i for i in device_ids if i not in voice_denied]
         dispatch_result = self.dispatcher.dispatch_batch(
-            device_ids, intent.action, intent.parameters or None, user_id=user_id
+            allowed_ids, intent.action, intent.parameters or None, user_id=user_id
         )
+        if voice_denied:
+            speaker = voice_access.current_speaker.get() or ""
+            logger.info("🔐 Giọng «%s» không có quyền với %d/%d thiết bị", speaker, len(voice_denied), len(device_ids))
+            dispatch_result.results.extend(
+                DispatchResult(device_id=i, success=False, status_code=403, error_code="ACCESS_DENIED",
+                               error_message=f"Giọng của {speaker} không có quyền điều khiển thiết bị này")
+                for i in voice_denied
+            )
+            dispatch_result.total_devices += len(voice_denied)
+            dispatch_result.failed_count += len(voice_denied)
         step_durations["dispatch_ms"] = (time.perf_counter() - t0) * 1000
 
         # Gọi đúng tên riêng của 1 thiết bị (VD: LED tên "quạt") → câu trả lời dùng tên đó
@@ -1474,12 +1552,24 @@ class VoicePipeline:
         self.command_snapper.build(sorted(devices), list(scenes))
 
     def process_text(self, text: str, user_id: str = "", home_id: str = "",
-                     snap: bool = False) -> PipelineResult:
+                     snap: bool = False, speaker: str | None = None) -> PipelineResult:
         """Xử lý lệnh từ text.
 
         snap=True (dùng cho STT offline / edge): nếu câu không hiểu được, thử so khớp mờ theo âm
         với tập câu lệnh hợp lệ sinh từ thiết bị/kịch bản trong DB rồi chạy lại câu chuẩn đó.
+        speaker: tên giọng chủ nhà đã xác thực (từ mic Pi) → áp phân quyền của giọng đó.
+        None = giữ giọng của lượt hiện tại (lệnh con, hẹn giờ đã gắn sẵn), "" = không có giọng.
         """
+        if speaker is None:
+            return self._process_text_snap(text, user_id=user_id, home_id=home_id, snap=snap)
+        token = voice_access.current_speaker.set(speaker or None)
+        try:
+            return self._process_text_snap(text, user_id=user_id, home_id=home_id, snap=snap)
+        finally:
+            voice_access.current_speaker.reset(token)
+
+    def _process_text_snap(self, text: str, user_id: str = "", home_id: str = "",
+                           snap: bool = False) -> PipelineResult:
         res = self._finalize_unknown_mode(self._process_text_core(text, user_id=user_id, home_id=home_id))
         if not snap or res.success or res.error_code not in _SNAP_RETRY_ERRORS:
             return res
@@ -1531,6 +1621,7 @@ class VoicePipeline:
             return res
 
         import concurrent.futures
+        import contextvars
 
         def _is_scene_clause(cmd: str) -> bool:
             c_low = cmd.lower()
@@ -1569,6 +1660,8 @@ class VoicePipeline:
             with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(sub_commands))) as executor:
                 future_to_idx = {
                     executor.submit(
+                        # mỗi luồng một bản sao ngữ cảnh → mang theo giọng đang ra lệnh (phân quyền giọng)
+                        contextvars.copy_context().run,
                         self._execute_single_command,
                         sub_cmd,
                         custom_rooms=known_rooms,

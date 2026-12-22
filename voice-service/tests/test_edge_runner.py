@@ -86,10 +86,12 @@ class FakeSTT:
 class FakeClient:
     def __init__(self, responses=None):
         self.sent = []
+        self.speakers = []
         self.responses = list(responses or [])
 
-    def process(self, text, home_id=""):
+    def process(self, text, home_id="", speaker=""):
         self.sent.append(text)
+        self.speakers.append(speaker)
         if self.responses:
             return self.responses.pop(0)
         return {"success": True, "message": "ok",
@@ -640,6 +642,32 @@ def test_speaker_trust_verified_wake_skips_command_check():
     r.step_idle()
     assert r.client.sent == ["lạnh quá"]
     assert len(r.speaker.calls) == 1                 # chỉ kiểm tra câu gọi
+
+
+def test_speaker_name_sent_with_command_for_voice_permissions():
+    """Giọng đã xác thực được gửi kèm lệnh để server áp phân quyền của giọng đó."""
+    mic = FakeMic(_speech(0.7), _silence(0.6), _speech(1.2), _silence(0.6))
+    r = _template_runner(mic, ["hét ta ơi", "bật đèn phòng khách"], FakeTemplate())
+    r.speaker = FakeSpeaker([True, False])
+    r.speaker.config.trust_verified_wake = True
+    r.step_idle()
+    assert r.client.sent == ["bật đèn phòng khách"]
+    assert r.client.speakers == ["Đức"]
+
+
+def test_speaker_name_from_command_check_when_not_trusting_wake():
+    mic = FakeMic(_speech(0.7), _silence(0.6), _speech(1.2), _silence(0.6))
+    r = _template_runner(mic, ["hét ta ơi", "bật đèn phòng khách"], FakeTemplate())
+    r.speaker = FakeSpeaker([True, True])
+    r.step_idle()
+    assert r.client.speakers == ["Đức"]
+
+
+def test_no_speaker_name_when_verification_off():
+    mic = FakeMic(_speech(0.7), _silence(0.6), _speech(1.2), _silence(0.6))
+    r = _template_runner(mic, ["hét ta ơi", "bật đèn phòng khách"], FakeTemplate())
+    r.step_idle()
+    assert r.client.speakers == [""]
 
 
 class LearningSpeaker(FakeSpeaker):
