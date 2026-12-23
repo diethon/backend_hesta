@@ -204,8 +204,17 @@ public final class GestureCatalog {
     public static final List<String> MODE_GESTURE_KEYS = List.of(
             key(RIGHT, "MOVE_UP"), key(RIGHT, "MOVE_DOWN"), key(LEFT, ACTIVATION_GESTURE));
 
-    /** "HAND:GESTURE" keys taken by the default gestures: users cannot use them in shortcuts. */
+    /** "HAND:GESTURE" keys taken by the default gestures: users cannot use them in scene/group/combo shortcuts. */
     public static final Set<String> DEFAULT_GESTURE_KEYS = buildDefaultKeys();
+
+    /**
+     * Left-hand 1-5 finger selection keys (SELECT_TYPE in GLOBAL). A single-hand SELECT_DEVICE shortcut
+     * may override one of these keys to bind a specific device in place of the default device(s) of that type.
+     */
+    public static final Set<String> DEFAULT_LEFT_SELECT_KEYS = DEFAULT_BINDINGS.get(GLOBAL).entrySet().stream()
+            .filter(e -> LEFT.equals(splitKey(e.getKey())[0]) && "SELECT_TYPE".equals(e.getValue().action()))
+            .map(Map.Entry::getKey)
+            .collect(Collectors.toUnmodifiableSet());
 
     private GestureCatalog() {
     }
@@ -245,6 +254,15 @@ public final class GestureCatalog {
                 .filter(b -> "SELECT_TYPE".equals(b.action()))
                 .map(Binding::target)
                 .collect(Collectors.toUnmodifiableSet());
+    }
+
+    /** Device type selected by default by a left-hand key (e.g. {@code LEFT:THREE_FINGERS -> FAN}), or null. */
+    public static String defaultSelectTypeFor(String key) {
+        if (!DEFAULT_LEFT_SELECT_KEYS.contains(key)) {
+            return null;
+        }
+        Binding binding = DEFAULT_BINDINGS.get(GLOBAL).get(key);
+        return binding != null && "SELECT_TYPE".equals(binding.action()) ? binding.target() : null;
     }
 
     public static String deviceTypeName(String code) {

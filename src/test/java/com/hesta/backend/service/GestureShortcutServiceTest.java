@@ -234,6 +234,63 @@ class GestureShortcutServiceTest {
     }
 
     @Test
+    void update_leftDefaultOverride_displacesPreviousDefaultAndAllowsReassigningIt() {
+        when(authorization.loadAccessContext(homeId, userId)).thenReturn(context(HomeRole.OWNER));
+        when(repository.findByHomeIdAndContext(homeId, "SHORTCUTS")).thenReturn(Optional.empty());
+
+        // Assign left 3 fingers (default: FAN) to pump -> fan1 loses its default and can get LEFT:ROCK
+        HomeGestureShortcutsResponse saved = service.updateShortcuts(userId, homeId, request(
+                item("THREE_FINGERS", "LEFT", "SELECT_DEVICE", pump),
+                item("ROCK", "LEFT", "SELECT_DEVICE", fan1)));
+
+        assertThat(saved.shortcuts()).extracting(s -> s.hand() + ":" + s.gesture() + "->" + s.targetName())
+                .containsExactly("LEFT:THREE_FINGERS->Máy bơm", "LEFT:ROCK->Quạt phòng khách");
+
+        // getTargets reflects that FAN's default was overridden -> fan1 is no longer a defaultDevice
+        HomeGestureBinding shortcutsRow = HomeGestureBinding.builder().homeId(homeId).context("SHORTCUTS")
+                .bindings(new GestureBindingDocument(new java.util.LinkedHashMap<>(Map.of(
+                        "LEFT:THREE_FINGERS", new GestureBindingDocument.Value("SELECT_DEVICE", pump.toString())))))
+                .build();
+        when(repository.findByHomeIdAndContext(homeId, "SHORTCUTS")).thenReturn(Optional.of(shortcutsRow));
+
+        GestureTargetsResponse targets = service.getTargets(userId, homeId);
+        assertThat(targets.devices()).filteredOn(GestureTargetsResponse.DeviceTarget::defaultDevice)
+                .extracting(GestureTargetsResponse.DeviceTarget::id)
+                .containsExactlyInAnyOrder(lightA, lightB, curtain, tv);
+
+        // Overriding LEFT:POINTING (1 finger) displaces all lights so a light can get its own gesture
+        HomeGestureShortcutsResponse lightOverride = service.updateShortcuts(userId, homeId, request(
+                item("POINTING", "LEFT", "SELECT_DEVICE", pump),
+                item("ROCK", "LEFT", "SELECT_DEVICE", lightA)));
+        assertThat(lightOverride.shortcuts()).hasSize(2);
+    }
+
+    @Test
+    void update_leftDefaultOverride_stillRejectsShakaRightHandAndCombos() {
+        assertInvalid("điều khiển mặc định", item("SHAKA", "LEFT", "SELECT_DEVICE", pump));
+        assertInvalid("điều khiển mặc định", item("POINTING", "RIGHT", "SELECT_DEVICE", pump));
+        assertInvalid("điều khiển mặc định", item("FIST", "RIGHT", "SELECT_DEVICE", pump));
+        assertInvalid("điều khiển mặc định", item("THREE_FINGERS+ROCK", "COMBO", "SELECT_DEVICE", pump));
+        assertInvalid("điều khiển mặc định", item("THREE_FINGERS", "LEFT", "RUN_SCENE", sceneId));
+        assertInvalid("điều khiển mặc định", item("THREE_FINGERS", "LEFT", "GROUP_ON", groupId));
+    }
+
+    @Test
+    void updateSettings_keepsOtherFanShortcutWhenFanDefaultIsOverridden() {
+        HomeGestureBinding shortcutsRow = HomeGestureBinding.builder().homeId(homeId).context("SHORTCUTS")
+                .bindings(new GestureBindingDocument(new java.util.LinkedHashMap<>(Map.of(
+                        "LEFT:THREE_FINGERS", new GestureBindingDocument.Value("SELECT_DEVICE", pump.toString()),
+                        "RIGHT:ROCK", new GestureBindingDocument.Value("SELECT_DEVICE", fan2.toString())))))
+                .build();
+        when(repository.findByHomeIdAndContext(homeId, "SHORTCUTS")).thenReturn(Optional.of(shortcutsRow));
+
+        service.updateSettings(userId, homeId, new GestureSettingsUpdateRequest(null, List.of(fan1), null, null));
+
+        // Only SETTINGS was saved; SHORTCUTS did not drop fan2 because FAN's default 3-finger key is owned by pump
+        verify(repository, org.mockito.Mockito.times(1)).saveAndFlush(any());
+    }
+
+    @Test
     void update_conflicts_rejected() {
         assertInvalid("đã được gán", item("ROCK", "RIGHT", "RUN_SCENE", sceneId), item("ROCK", "RIGHT", "GROUP_ON", groupId));
         assertInvalid("Xem phim đã có cử chỉ", item("ROCK", "RIGHT", "RUN_SCENE", sceneId), item("FIST", "LEFT", "RUN_SCENE", sceneId));

@@ -63,7 +63,7 @@ public class DeviceOnboardingServiceImpl implements DeviceOnboardingService {
         }
 
         String serialNumber = request.getSerialNumber().trim();
-        if (deviceRepository.existsBySerialNumber(serialNumber)) {
+        if (deviceRepository.existsBySerialNumberIncludingDeleted(serialNumber)) {
             throw new AppException(ErrorCode.DEVICE_SERIAL_EXISTS);
         }
 
@@ -104,15 +104,22 @@ public class DeviceOnboardingServiceImpl implements DeviceOnboardingService {
             imageUrl = catalog.getImageUrl();
         }
 
+        String localId = request.getLocalId() != null && !request.getLocalId().trim().isEmpty()
+                ? request.getLocalId().trim()
+                : "dev-" + serialNumber.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_-]", "");
+
+        if (edgeNode.getId() != null
+                && deviceRepository.existsByNodeIdAndLocalIdIncludingDeleted(edgeNode.getId(), localId)) {
+            throw new AppException(ErrorCode.DEVICE_SERIAL_EXISTS);
+        }
+
         // 2. Tạo Device: Đã có node_id (liên kết với edgeNode), room_id để trống (null)
         Device device = Device.builder()
                 .name(deviceName)
                 .deviceType(request.getDeviceType().trim().toUpperCase())
                 .model(request.getModel() != null ? request.getModel().trim() : (catalog != null ? catalog.getModelCode() : null))
                 .serialNumber(serialNumber)
-                .localId(request.getLocalId() != null && !request.getLocalId().trim().isEmpty()
-                        ? request.getLocalId().trim()
-                        : "dev-" + serialNumber.toLowerCase().replaceAll("[^a-z0-9_-]", ""))
+                .localId(localId)
                 .status(DeviceStatus.UNCLAIMED)
                 .node(edgeNode) // <-- GẮN NODE_ID VÀO DEVICE!
                 .room(null)     // <-- ĐỂ TRỐNG PHÒNG!
