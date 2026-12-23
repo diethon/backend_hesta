@@ -306,10 +306,12 @@ class VoiceServerClient:
         if user_id:
             self._headers["X-User-Id"] = user_id
 
-    def process(self, text: str, home_id: str = "") -> dict:
+    def process(self, text: str, home_id: str = "", speaker: str = "") -> dict:
         payload: dict[str, Any] = {"text": text, "homeId": home_id, "fuzzySnap": True}
         if self._user_id:
             payload["userId"] = self._user_id
+        if speaker:
+            payload["speaker"] = speaker   # server áp phân quyền của giọng này
         r = self._http.post("/api/voice/process", json=payload, headers=self._headers)
         r.raise_for_status()
         return r.json()
@@ -354,6 +356,7 @@ class EdgeRunner:
         self.speaker = speaker if (speaker is not None and speaker.config.enabled) else None
         self._wake_audio: np.ndarray | None = None
         self._wake_verified = False
+        self._wake_speaker = ""
         self._learn_pending = None
         self.speaker_stats = {"wake_rejected": 0, "cmd_rejected": 0, "accepted": 0}
         self.template = template_detector if (template_detector and template_detector.ready) else None
@@ -662,6 +665,7 @@ class EdgeRunner:
         Sai giọng → im lặng bỏ qua (TV, người lạ không làm hệ thống "thức dậy")."""
         self._wake_audio = None
         self._wake_verified = False
+        self._wake_speaker = ""
         self._learn_pending = None
         if self.speaker is None:
             return True
@@ -685,6 +689,7 @@ class EdgeRunner:
             return False
         self._wake_audio = np.asarray(audio)
         self._wake_verified = True
+        self._wake_speaker = r.speaker or ""
         cfg = self.speaker.config
         if (getattr(cfg, "learn_wake", False) and getattr(r, "embedding", None) is not None
                 and r.speaker and r.score >= cfg.wake_print_threshold + cfg.learn_margin):
@@ -721,6 +726,7 @@ class EdgeRunner:
         logger.info("🔐 Giọng ra lệnh: %s (điểm %.2f, %.0fms)", r.speaker or "KHÔNG KHỚP", r.score, r.ms)
         if r.accepted:
             self.speaker_stats["accepted"] += 1
+            self._wake_speaker = r.speaker or ""
             return True
         self.speaker_stats["cmd_rejected"] += 1
         try:
@@ -728,6 +734,12 @@ class EdgeRunner:
         except Exception as e:
             logger.debug("Không phát được câu từ chối: %s", e)
         return False
+
+    def command_speaker(self) -> str:
+        """Tên giọng đã xác thực cho lượt lệnh này ("" khi tắt xác thực giọng / chưa ai đăng ký)."""
+        if self.speaker is None or not self.speaker.has_speakers():
+            return ""
+        return getattr(self, "_wake_speaker", "") or ""
 
     def handle_command(self, text: str, t_speech_end: float | None = None, stt_ms: float = 0.0,
                        audio: np.ndarray | None = None) -> dict | None:
@@ -741,7 +753,7 @@ class EdgeRunner:
         logger.info("📝 Lệnh: '%s' → gửi %s", text, self.cfg.server_url)
         t0 = time.perf_counter()
         try:
-            resp = self.client.process(text, self.cfg.home_id)
+            resp = self.client.process(text, self.cfg.home_id, speaker=self.command_speaker())
         except Exception as e:
             logger.error("Gọi voice server lỗi (%s): %s", type(e).__name__, e)
             return None
