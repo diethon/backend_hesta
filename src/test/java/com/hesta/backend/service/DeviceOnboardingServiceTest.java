@@ -73,7 +73,7 @@ class DeviceOnboardingServiceTest {
                 .serialNumber("SYNA-RGB-001-0001")
                 .build();
 
-        when(deviceRepository.existsBySerialNumber("SYNA-RGB-001-0001")).thenReturn(false);
+        when(deviceRepository.existsBySerialNumberIncludingDeleted("SYNA-RGB-001-0001")).thenReturn(false);
         when(userRepository.findById(adminId)).thenReturn(Optional.of(User.builder().id(adminId).build()));
         when(edgeNodeRepository.save(any(EdgeNode.class))).thenAnswer(invocation -> invocation.getArgument(0));
         when(deviceRepository.save(any(Device.class))).thenAnswer(invocation -> {
@@ -109,7 +109,7 @@ class DeviceOnboardingServiceTest {
                 .serialNumber("SYNA-RGB-001-0001")
                 .build();
 
-        when(deviceRepository.existsBySerialNumber("SYNA-RGB-001-0001")).thenReturn(true);
+        when(deviceRepository.existsBySerialNumberIncludingDeleted("SYNA-RGB-001-0001")).thenReturn(true);
 
         assertThatThrownBy(() -> onboardingService.adminCreateDevice(adminId, request))
                 .isInstanceOf(AppException.class)
