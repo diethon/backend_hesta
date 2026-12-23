@@ -21,7 +21,35 @@ class DeviceRepositoryTest {
     @Autowired private UserRepository users;
     @Autowired private HomeRepository homes;
     @Autowired private RoomRepository rooms;
+    @Autowired private EdgeNodeRepository edgeNodes;
     @Autowired private DeviceRepository devices;
+
+    @Test
+    void nativeSerialAndLocalIdQueriesSeeSoftDeletedDevices() {
+        var node = edgeNodes.save(com.hesta.backend.entity.EdgeNode.builder()
+                .nodeCode("node-hesta-plug-0002")
+                .status(com.hesta.backend.enums.EdgeNodeStatus.OFFLINE)
+                .build());
+
+        devices.saveAndFlush(Device.builder()
+                .name("Deleted Plug")
+                .deviceType("SMART_PLUG")
+                .serialNumber("HESTA-PLUG-0002")
+                .localId("dev-hesta-plug-0002")
+                .node(node)
+                .status(DeviceStatus.OFFLINE)
+                .currentState(Map.of())
+                .isDeleted(true)
+                .build());
+
+        assertThat(devices.findSerialNumbersStartingWith("HESTA-PLUG-")).isEmpty();
+        assertThat(devices.existsBySerialNumber("HESTA-PLUG-0002")).isFalse();
+
+        assertThat(devices.findAllSerialNumbersStartingWithIncludingDeleted("HESTA-PLUG-"))
+                .containsExactly("HESTA-PLUG-0002");
+        assertThat(devices.existsBySerialNumberIncludingDeleted("HESTA-PLUG-0002")).isTrue();
+        assertThat(devices.existsByNodeIdAndLocalIdIncludingDeleted(node.getId(), "dev-hesta-plug-0002")).isTrue();
+    }
 
     @Test
     void findsDevicesThroughRoomHomeInNameOrder() {

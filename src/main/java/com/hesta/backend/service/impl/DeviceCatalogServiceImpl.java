@@ -14,6 +14,7 @@ import com.hesta.backend.exception.AppException;
 import com.hesta.backend.exception.ErrorCode;
 import com.hesta.backend.repository.DeviceCatalogRepository;
 import com.hesta.backend.repository.DeviceRepository;
+import com.hesta.backend.repository.EdgeNodeRepository;
 import com.hesta.backend.service.DeviceCatalogService;
 import com.hesta.backend.service.DeviceOnboardingService;
 import lombok.RequiredArgsConstructor;
@@ -33,6 +34,7 @@ public class DeviceCatalogServiceImpl implements DeviceCatalogService {
 
     private final DeviceCatalogRepository catalogRepository;
     private final DeviceRepository deviceRepository;
+    private final EdgeNodeRepository edgeNodeRepository;
     private final DeviceOnboardingService onboardingService;
     private final com.hesta.backend.service.CloudinaryService cloudinaryService;
 
@@ -172,10 +174,11 @@ public class DeviceCatalogServiceImpl implements DeviceCatalogService {
         int quantity = Math.max(1, Math.min(request.getQuantity(), 50));
         String prefix = catalog.getSerialPrefix();
 
-        // Calculate next starting sequence number from existing serials
-        List<String> existingSerials = deviceRepository.findSerialNumbersStartingWith(prefix);
+        // Calculate next starting sequence number from ALL existing serials (including soft-deleted rows)
+        List<String> existingSerials = deviceRepository.findAllSerialNumbersStartingWithIncludingDeleted(prefix);
         long maxSeq = 0;
         for (String s : existingSerials) {
+            if (s == null) continue;
             Matcher m = NUMERIC_SUFFIX.matcher(s);
             if (m.find()) {
                 try {
@@ -191,21 +194,26 @@ public class DeviceCatalogServiceImpl implements DeviceCatalogService {
         long currentSeq = maxSeq + 1;
 
         for (int i = 0; i < quantity; i++) {
-            // Find next available unique serial number
+            // Find next available unique serial number (skipping both soft-deleted devices and existing edge nodes)
             String candidateSerial;
+            String candidateNodeCode;
+            long assignedSeq;
             do {
-                candidateSerial = String.format("%s%04d", prefix, currentSeq++);
-            } while (deviceRepository.existsBySerialNumber(candidateSerial));
+                assignedSeq = currentSeq++;
+                candidateSerial = String.format("%s%04d", prefix, assignedSeq);
+                candidateNodeCode = "node-" + candidateSerial.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_-]", "");
+            } while (deviceRepository.existsBySerialNumberIncludingDeleted(candidateSerial)
+                    || edgeNodeRepository.existsByNodeCode(candidateNodeCode));
 
             String deviceName;
             if (request.getCustomName() != null && !request.getCustomName().trim().isEmpty()) {
                 deviceName = quantity == 1
                         ? request.getCustomName().trim()
-                        : request.getCustomName().trim() + " #" + (maxSeq + i + 1);
+                        : request.getCustomName().trim() + " #" + assignedSeq;
             } else {
                 deviceName = quantity == 1
                         ? catalog.getName()
-                        : catalog.getName() + " #" + (maxSeq + i + 1);
+                        : catalog.getName() + " #" + assignedSeq;
             }
 
             AdminCreateDeviceRequest createReq = AdminCreateDeviceRequest.builder()

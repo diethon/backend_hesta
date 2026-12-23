@@ -105,6 +105,19 @@ public interface DeviceRepository extends JpaRepository<Device, UUID> {
 
     boolean existsBySerialNumber(String serialNumber);
 
+    /**
+     * Native queries bypass Hibernate's {@code @SQLRestriction("is_deleted = false")} on {@link Device},
+     * preventing batch/single QR creation from reusing a serial or (node_id, local_id) still held by a soft-deleted row.
+     */
+    @Query(value = "SELECT EXISTS(SELECT 1 FROM devices WHERE serial_number = :serialNumber)", nativeQuery = true)
+    boolean existsBySerialNumberIncludingDeleted(@Param("serialNumber") String serialNumber);
+
+    @Query(value = "SELECT EXISTS(SELECT 1 FROM devices WHERE node_id = :nodeId AND local_id = :localId)", nativeQuery = true)
+    boolean existsByNodeIdAndLocalIdIncludingDeleted(@Param("nodeId") UUID nodeId, @Param("localId") String localId);
+
+    @Query(value = "SELECT serial_number FROM devices WHERE serial_number LIKE CONCAT(:prefix, '%')", nativeQuery = true)
+    List<String> findAllSerialNumbersStartingWithIncludingDeleted(@Param("prefix") String prefix);
+
     long countByStatus(com.hesta.backend.enums.DeviceStatus status);
 
     @Query("""

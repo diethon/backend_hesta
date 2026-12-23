@@ -241,26 +241,32 @@ public class GestureShortcutServiceImpl implements GestureShortcutService {
         HomeGestureBinding saved = bindingRepository.saveAndFlush(row);
 
         if (request.disabledDeviceIds() != null) {
-            removeUnreachableDeviceShortcuts(homeId, userId, indexWith(index, disabled));
+            removeUnreachableDeviceShortcuts(homeId, userId, index, disabled);
         }
         return toSettingsResponse(homeId, true, saved);
     }
 
     /** Drops SELECT_DEVICE shortcuts whose device is disabled or is now reachable with the default gestures. */
-    private void removeUnreachableDeviceShortcuts(UUID homeId, UUID userId, TargetIndex index) {
+    private void removeUnreachableDeviceShortcuts(UUID homeId, UUID userId, TargetIndex baseIndex, Set<UUID> disabled) {
         bindingRepository.findByHomeIdAndContext(homeId, SHORTCUTS_CONTEXT).ifPresent(row -> {
-            Map<String, GestureBindingDocument.Value> kept = new LinkedHashMap<>();
-            boolean changed = false;
-            for (var e : row.getBindings().getEntries().entrySet()) {
+            Map<String, GestureBindingDocument.Value> kept = new LinkedHashMap<>(row.getBindings().getEntries());
+            boolean changed = kept.entrySet().removeIf(e -> {
                 GestureBindingDocument.Value value = e.getValue();
                 UUID target = "SELECT_DEVICE".equals(value.action()) ? parseUuid(value.target()) : null;
-                if (target != null && (index.disabledDevices().contains(target)
-                        || index.defaultDevices().contains(target))) {
-                    changed = true;
-                    continue;
-                }
-                kept.put(e.getKey(), value);
-            }
+                return target != null && disabled.contains(target);
+            });
+            // Repeat to fixed point: dropping a shortcut that overrode a default left-hand key restores that type's default.
+            boolean droppedInPass;
+            do {
+                Set<String> overridden = overriddenTypesOf(kept);
+                Set<UUID> effectiveDefaults = indexWith(baseIndex, disabled, overridden).defaultDevices();
+                droppedInPass = kept.entrySet().removeIf(e -> {
+                    GestureBindingDocument.Value value = e.getValue();
+                    UUID target = "SELECT_DEVICE".equals(value.action()) ? parseUuid(value.target()) : null;
+                    return target != null && effectiveDefaults.contains(target);
+                });
+                changed |= droppedInPass;
+            } while (droppedInPass);
             if (changed) {
                 row.setBindings(new GestureBindingDocument(kept));
                 row.setUpdatedBy(userId);
@@ -339,14 +345,18 @@ public class GestureShortcutServiceImpl implements GestureShortcutService {
 
     /**
      * Validate the full shortcut list. A gesture must exist, not be reserved, be doable by the given hand(s)
-     * and not be used by the default gestures (alone or inside a combo); actions are shortcut actions whose
-     * target exists in the home (a device must not already be reachable with the default gestures);
-     * one gesture and one target-action pair map to a single shortcut; a hand gesture used in a combo cannot
-     * also be a shortcut on its own.
+     * and not be used by the default gestures (alone or inside a combo), EXCEPT single-hand SELECT_DEVICE
+     * shortcuts may override the 5 left-hand device-selection defaults (displacing that type's default device(s)
+     * so they become unassigned and can get their own gesture); actions are shortcut actions whose target exists
+     * in the home (a device must not still be reachable with an active default gesture); one gesture and one
+     * target-action pair map to a single shortcut; a hand gesture used in a combo cannot also be a shortcut on its own.
      */
     static GestureBindingDocument validate(List<GestureShortcutItemRequest> items, Supplier<TargetIndex> index) {
-        Map<String, GestureBindingDocument.Value> result = new LinkedHashMap<>();
-        Map<String, String> keyByTarget = new LinkedHashMap<>();
+        record ParsedItem(String key, GestureCatalog.Action action, String rawTarget) {
+        }
+        List<ParsedItem> parsed = new ArrayList<>();
+        Set<String> overriddenTypes = new HashSet<>();
+
         for (GestureShortcutItemRequest item : items) {
             if (item == null || item.gesture() == null || item.gesture().isBlank()) {
                 throw invalid("Thiếu mã cử chỉ");
@@ -356,24 +366,42 @@ public class GestureShortcutServiceImpl implements GestureShortcutService {
             }
             String hand = item.hand() == null || item.hand().isBlank()
                     ? GestureCatalog.RIGHT : item.hand().trim().toUpperCase(Locale.ROOT);
-            String key = normalizeKey(hand, item.gesture().trim().toUpperCase(Locale.ROOT));
             String actionCode = item.action().trim().toUpperCase(Locale.ROOT);
+            boolean allowLeftSelectOverride = "SELECT_DEVICE".equals(actionCode);
+            String key = normalizeKey(hand, item.gesture().trim().toUpperCase(Locale.ROOT), allowLeftSelectOverride);
             if (!GestureCatalog.SHORTCUT_ACTIONS.contains(actionCode)) {
                 throw invalid("Hành động không dùng được cho phím tắt: " + actionCode);
             }
             GestureCatalog.Action action = GestureCatalog.ACTION_BY_CODE.get(actionCode);
-            String target = validateTarget(action, item.target(), index);
-            GestureBindingDocument.Value value = new GestureBindingDocument.Value(actionCode, target);
+            if (allowLeftSelectOverride) {
+                String overriddenType = GestureCatalog.defaultSelectTypeFor(key);
+                if (overriddenType != null) {
+                    overriddenTypes.add(overriddenType);
+                }
+            }
+            parsed.add(new ParsedItem(key, action, item.target()));
+        }
 
-            GestureBindingDocument.Value existing = result.get(key);
+        Map<String, GestureBindingDocument.Value> result = new LinkedHashMap<>();
+        Map<String, String> keyByTarget = new LinkedHashMap<>();
+        TargetIndex effective = null;
+        for (ParsedItem item : parsed) {
+            if (effective == null) {
+                TargetIndex base = index.get();
+                effective = indexWith(base, base.disabledDevices(), overriddenTypes);
+            }
+            String target = validateTarget(item.action(), item.rawTarget(), effective);
+            GestureBindingDocument.Value value = new GestureBindingDocument.Value(item.action().code(), target);
+
+            GestureBindingDocument.Value existing = result.get(item.key());
             if (existing != null && !existing.equals(value)) {
-                throw invalid("Cử chỉ " + describe(key) + " đã được gán cho một phím tắt khác");
+                throw invalid("Cử chỉ " + describe(item.key()) + " đã được gán cho một phím tắt khác");
             }
-            String previousKey = keyByTarget.putIfAbsent(actionCode + "|" + target, key);
-            if (previousKey != null && !previousKey.equals(key)) {
-                throw invalid(index.get().nameOf(action.targetKind(), target) + " đã có cử chỉ " + describe(previousKey));
+            String previousKey = keyByTarget.putIfAbsent(item.action().code() + "|" + target, item.key());
+            if (previousKey != null && !previousKey.equals(item.key())) {
+                throw invalid(effective.nameOf(item.action().targetKind(), target) + " đã có cử chỉ " + describe(previousKey));
             }
-            result.put(key, value);
+            result.put(item.key(), value);
         }
 
         for (String key : result.keySet()) {
@@ -393,7 +421,7 @@ public class GestureShortcutServiceImpl implements GestureShortcutService {
         return new GestureBindingDocument(result);
     }
 
-    private static String normalizeKey(String hand, String rawGesture) {
+    private static String normalizeKey(String hand, String rawGesture, boolean allowLeftSelectOverride) {
         if (!GestureCatalog.HANDS.contains(hand)) {
             throw invalid("Tay không hợp lệ: " + hand);
         }
@@ -402,18 +430,18 @@ public class GestureShortcutServiceImpl implements GestureShortcutService {
             if (parts == null) {
                 throw invalid("Cử chỉ kết hợp phải có dạng TRÁI+PHẢI: " + rawGesture);
             }
-            GestureCatalog.Gesture left = checkGesture(GestureCatalog.LEFT, GestureCatalog.canonicalGesture(parts[0]));
-            GestureCatalog.Gesture right = checkGesture(GestureCatalog.RIGHT, GestureCatalog.canonicalGesture(parts[1]));
+            GestureCatalog.Gesture left = checkGesture(GestureCatalog.LEFT, GestureCatalog.canonicalGesture(parts[0]), false);
+            GestureCatalog.Gesture right = checkGesture(GestureCatalog.RIGHT, GestureCatalog.canonicalGesture(parts[1]), false);
             if (!left.isStaticOneHand() || !right.isStaticOneHand()) {
                 throw invalid("Cử chỉ kết hợp chỉ dùng cử chỉ tĩnh một tay");
             }
             return GestureCatalog.key(GestureCatalog.COMBO, GestureCatalog.combo(left.code(), right.code()));
         }
-        GestureCatalog.Gesture gesture = checkGesture(hand, GestureCatalog.canonicalGesture(rawGesture));
+        GestureCatalog.Gesture gesture = checkGesture(hand, GestureCatalog.canonicalGesture(rawGesture), allowLeftSelectOverride);
         return GestureCatalog.key(hand, gesture.code());
     }
 
-    private static GestureCatalog.Gesture checkGesture(String hand, String code) {
+    private static GestureCatalog.Gesture checkGesture(String hand, String code, boolean allowLeftSelectOverride) {
         GestureCatalog.Gesture gesture = GestureCatalog.GESTURE_BY_CODE.get(code);
         if (gesture == null) {
             throw invalid("Cử chỉ không tồn tại trong danh mục: " + code);
@@ -424,13 +452,15 @@ public class GestureShortcutServiceImpl implements GestureShortcutService {
         if (!gesture.hands().contains(hand)) {
             throw invalid("Cử chỉ " + gesture.nameVi() + " không thực hiện được bằng " + handName(hand));
         }
-        if (GestureCatalog.DEFAULT_GESTURE_KEYS.contains(GestureCatalog.key(hand, code))) {
+        String key = GestureCatalog.key(hand, code);
+        if (GestureCatalog.DEFAULT_GESTURE_KEYS.contains(key)
+                && !(allowLeftSelectOverride && GestureCatalog.DEFAULT_LEFT_SELECT_KEYS.contains(key))) {
             throw invalid("Cử chỉ " + gesture.nameVi() + " (" + handName(hand) + ") đang dùng cho điều khiển mặc định");
         }
         return gesture;
     }
 
-    private static String validateTarget(GestureCatalog.Action action, String rawTarget, Supplier<TargetIndex> index) {
+    private static String validateTarget(GestureCatalog.Action action, String rawTarget, TargetIndex idx) {
         if (rawTarget == null || rawTarget.isBlank()) {
             throw invalid("Hành động " + action.nameVi() + " cần chọn đối tượng");
         }
@@ -440,7 +470,6 @@ public class GestureShortcutServiceImpl implements GestureShortcutService {
         } catch (IllegalArgumentException e) {
             throw invalid("Mã đối tượng không hợp lệ: " + rawTarget);
         }
-        TargetIndex idx = index.get();
         switch (action.targetKind()) {
             case GestureCatalog.TARGET_DEVICE -> {
                 Device device = idx.devices().get(id);
@@ -519,6 +548,8 @@ public class GestureShortcutServiceImpl implements GestureShortcutService {
     private TargetIndex loadIndex(UUID homeId) {
         Set<UUID> disabled = bindingRepository.findByHomeIdAndContext(homeId, SETTINGS_CONTEXT)
                 .map(row -> disabledDevicesOf(row.getBindings())).orElseGet(Set::of);
+        Set<String> overriddenTypes = bindingRepository.findByHomeIdAndContext(homeId, SHORTCUTS_CONTEXT)
+                .map(row -> overriddenTypesOf(row.getBindings())).orElseGet(Set::of);
         List<Device> sorted = deviceRepository.findByHomeIdWithRoomAndNode(homeId).stream()
                 .filter(d -> !d.isDeleted() && GestureCatalog.gestureType(d.getDeviceType()) != null)
                 .sorted(Comparator
@@ -534,15 +565,36 @@ public class GestureShortcutServiceImpl implements GestureShortcutService {
         sceneRepository.findAllByHomeIdOrderByNameAsc(homeId).forEach((Scene s) -> scenes.put(s.getId(), s.getName()));
         Map<UUID, String> groups = new LinkedHashMap<>();
         deviceGroupRepository.findByHomeIdOrderByName(homeId).forEach((DeviceGroup g) -> groups.put(g.getId(), g.getName()));
-        return indexWith(new TargetIndex(devices, Set.of(), Set.of(), scenes, groups), disabledHere);
+        return indexWith(new TargetIndex(devices, Set.of(), Set.of(), scenes, groups), disabledHere, overriddenTypes);
+    }
+
+    private static Set<String> overriddenTypesOf(GestureBindingDocument document) {
+        return document == null ? Set.of() : overriddenTypesOf(document.getEntries());
+    }
+
+    private static Set<String> overriddenTypesOf(Map<String, GestureBindingDocument.Value> entries) {
+        if (entries == null || entries.isEmpty()) {
+            return Set.of();
+        }
+        Set<String> types = new HashSet<>();
+        entries.forEach((key, value) -> {
+            if (value != null && "SELECT_DEVICE".equals(value.action())) {
+                String type = GestureCatalog.defaultSelectTypeFor(key);
+                if (type != null) {
+                    types.add(type);
+                }
+            }
+        });
+        return types;
     }
 
     /**
      * The index with [disabled] devices excluded from gesture control and the default devices recomputed:
      * every enabled light is reachable (1 finger + FINGER_GUN); other selectable types: the first enabled device
-     * added. Types without a finger (water pump) have no default device.
+     * added — unless that type's left-hand default gesture was overridden by a SELECT_DEVICE shortcut in
+     * [overriddenTypes]. Types without a finger (water pump, rolling door) have no default device.
      */
-    private static TargetIndex indexWith(TargetIndex index, Set<UUID> disabled) {
+    private static TargetIndex indexWith(TargetIndex index, Set<UUID> disabled, Set<String> overriddenTypes) {
         Set<UUID> defaults = new HashSet<>();
         Set<String> typesWithDefault = new HashSet<>();
         Set<String> selectable = GestureCatalog.selectableTypes();
@@ -551,7 +603,8 @@ public class GestureShortcutServiceImpl implements GestureShortcutService {
                 continue;
             }
             String type = GestureCatalog.gestureType(d.getDeviceType());
-            if (selectable.contains(type) && ("LIGHT".equals(type) || typesWithDefault.add(type))) {
+            if (selectable.contains(type) && !overriddenTypes.contains(type)
+                    && ("LIGHT".equals(type) || typesWithDefault.add(type))) {
                 defaults.add(d.getId());
             }
         }
