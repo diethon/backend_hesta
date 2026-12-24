@@ -1,0 +1,15 @@
+[Unit]
+Description=HESTA AI Fall Detection Camera Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=lamatrw
+WorkingDirectory=/home/lamatrw/backend_hesta/ai_hesta
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 /home/lamatrw/backend_hesta/ai_hesta/app_server.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

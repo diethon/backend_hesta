@@ -1,0 +1,16 @@
+# /etc/systemd/system/hesta-perception-tunnel.service on the Orange Pi.
+# Pi 127.0.0.1:8000 -> VPS 127.0.0.1:18010 (nginx: https://api.hesta.homes/perception/).
+# Reuses the voice tunnel key; the VPS authorized_keys entry must allow permitlisten="127.0.0.1:18010".
+[Unit]
+Description=HESTA perception reverse tunnel (Pi:8000 -> VPS 127.0.0.1:18010)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=lamatrw
+ExecStart=/usr/bin/ssh -N -i /home/lamatrw/.ssh/hesta_tunnel -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -R 127.0.0.1:18010:127.0.0.1:8000 pitunnel@hesta.homes
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

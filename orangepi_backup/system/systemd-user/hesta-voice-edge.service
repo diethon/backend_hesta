@@ -1,0 +1,19 @@
+[Unit]
+StartLimitIntervalSec=0
+Description=HESTA Voice Edge (USB Mic + Wake Word Hesta + Zipformer VI)
+After=pulseaudio.service bt-speaker-autoconnect.service sound.target network-online.target
+
+[Service]
+TimeoutStopSec=3
+WorkingDirectory=%h/backend_hesta/voice-service
+ExecStart=%h/backend_hesta/voice-service/venv/bin/python run.py --edge
+Restart=always
+RestartSec=5
+Nice=10
+CPUWeight=50
+MemoryMax=1500M
+Environment=PYTHONUNBUFFERED=1
+Environment=OMP_NUM_THREADS=2
+
+[Install]
+WantedBy=default.target

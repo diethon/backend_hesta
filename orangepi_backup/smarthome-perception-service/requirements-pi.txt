@@ -1,0 +1,19 @@
+# Orange Pi 5 Plus (Ubuntu 22.04, Python 3.10, aarch64).
+# requirements.txt pins Windows / Python 3.12 builds that have no Linux ARM wheels, so versions here are loose.
+opencv-python
+mediapipe
+fastapi
+uvicorn
+python-dotenv
+requests
+pyyaml
+numpy
+pyrealsense2
+pillow
+onnxruntime
+httpx
+pytest>=8.0.0
+# WebSocket cho uvicorn (hình camera ít trễ: /cameras/{key}/ws)
+websockets
+# NPU RK3588 (app/inference/backend.py). Phiên bản PHẢI khớp librknnrt.so trên board và rknn-toolkit2 dùng để convert (2.5.0)
+rknn-toolkit-lite2==2.5.0

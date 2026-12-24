@@ -1,0 +1,13 @@
+[Unit]
+Description=HESTA fall camera reverse tunnel (Pi:5000 -> VPS 127.0.0.1:18003)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=lamatrw
+ExecStart=/usr/bin/ssh -N -i /home/lamatrw/.ssh/hesta_tunnel -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -R 127.0.0.1:18003:127.0.0.1:5000 pitunnel@hesta.homes
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>HESTA AI Fall Detection & Emergency SOS - Live Demo</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <style>
+    @keyframes pulse-red {
+      0%, 100% { box-shadow: 0 0 25px rgba(239, 68, 68, 0.6); }
+      50% { box-shadow: 0 0 60px rgba(239, 68, 68, 0.9); }
+    }
+    .alert-glow {
+      animation: pulse-red 1.2s infinite;
+    }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans antialiased selection:bg-rose-500 selection:text-white">
+
+  <!-- Top Navigation Bar -->
+  <header class="border-b border-slate-800 bg-slate-900/80 backdrop-blur sticky top-0 z-40 px-6 py-3.5 flex items-center justify-between">
+    <div class="flex items-center space-x-3">
+      <div class="w-10 h-10 rounded-xl bg-gradient-to-tr from-rose-600 to-indigo-600 flex items-center justify-center shadow-lg shadow-rose-500/20">
+        <i class="fa-solid fa-shield-heart text-white text-lg"></i>
+      </div>
+      <div>
+        <div class="flex items-center space-x-2">
+          <h1 class="text-lg font-bold tracking-tight text-white">HESTA SMART HOME</h1>
+          <span class="text-xs font-semibold px-2 py-0.5 rounded bg-rose-500/10 text-rose-400 border border-rose-500/20">AI VISION SOS</span>
+        </div>
+        <p class="text-xs text-slate-400">Hệ Thống Giám Sát Té Ngã & Cấp Cứu Tự Động v3.0</p>
+      </div>
+    </div>
+
+    <!-- Status Badges -->
+    <div class="flex items-center space-x-4">
+      <div class="hidden sm:flex items-center space-x-2 px-3 py-1.5 rounded-lg bg-slate-800/80 border border-slate-700 text-xs">
+        <span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
+        <span class="w-2 h-2 rounded-full bg-emerald-400 -ml-4"></span>
+        <span class="text-slate-300 font-medium">Camera: <strong class="text-white" id="cam-name">Webcam Máy Tính (Camera 0)</strong></span>
+      </div>
+      <div class="flex items-center space-x-2 px-3 py-1.5 rounded-lg bg-slate-800/80 border border-slate-700 text-xs">
+        <i class="fa-solid fa-microchip text-indigo-400"></i>
+        <span class="text-slate-300 font-medium">Edge NPU: <strong class="text-emerald-400">YOLOv8-Pose 60 FPS</strong></span>
+      </div>
+      <div id="clock" class="text-xs font-mono text-slate-400 font-semibold px-2.5 py-1.5 rounded bg-slate-800/50">
+        12:00:00
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Container -->
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+    <!-- Left Column: Live Camera Video Stream (8 cols) -->
+    <div class="lg:col-span-8 space-y-4">
+      <div class="relative bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-2xl">
+        <!-- Source Selector Bar -->
+        <div class="px-4 py-2.5 bg-slate-900/95 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div class="flex items-center space-x-2">
+            <i class="fa-solid fa-clapperboard text-rose-400"></i>
+            <span class="font-semibold text-slate-300">Nguồn Video Phát (AI Kiểm Thử):</span>
+          </div>
+          <div class="flex items-center space-x-2">
+            <select id="video-source-select" onchange="onSelectVideoSource(this.value)" class="bg-slate-800 text-slate-100 border border-slate-700 rounded-lg px-3 py-1.5 font-medium focus:outline-none focus:border-rose-500 cursor-pointer shadow">
+              <option value="webcam">📹 Webcam USB UGREEN 4K (Camera Ngoài - Live)</option>
+              <option value="urfd_fall_01">🎬 URFD Fall-01 (Ngã đứng đập sàn)</option>
+              <option value="urfd_fall_03">🎬 URFD Fall-03 (Ngã ngửa va đập mạnh)</option>
+              <option value="urfd_fall_07">🎬 URFD Fall-07 (Ngã trượt chân đập hông)</option>
+              <option value="gmdcsa_fall">🎬 GMDCSA24 (Ngã từ ghế xuống sàn)</option>
+              <option value="fallvision_bed">🎬 FallVision (Ngã từ giường bệnh)</option>
+              <option value="urfd_adl_walk">🟢 URFD ADL-01 (Đi lại sinh hoạt an toàn)</option>
+              <option value="urfd_adl_bend">🟢 URFD ADL-25 (Cúi người nhặt đồ an toàn)</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- MJPEG Video Element with Live Stream Info Overlay -->
+        <div class="aspect-video w-full bg-black flex items-center justify-center relative">
+          <!-- Stream Header Info Bar -->
+          <div class="absolute top-3 left-3 right-3 z-10 flex items-center justify-between pointer-events-none">
+            <div class="flex items-center space-x-2 bg-slate-950/80 backdrop-blur px-3 py-1.5 rounded-lg border border-slate-700/60 text-xs">
+              <span class="w-2 h-2 rounded-full bg-rose-500 animate-pulse"></span>
+              <span class="font-bold text-white tracking-wider">LIVE RTSP STREAM</span>
+              <span class="text-slate-400">|</span>
+              <span class="text-slate-300 font-mono" id="fps-counter">30.0 FPS</span>
+            </div>
+
+            <div id="zone-badge" class="px-3 py-1.5 rounded-lg bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 font-semibold text-xs backdrop-blur">
+              <i class="fa-solid fa-eye mr-1"></i> <span id="zone-text">Phạm vi: Toàn Cảnh Camera (100%)</span>
+            </div>
+          </div>
+
+          <img id="video-feed" src="/video_feed" alt="HESTA Live Stream" class="w-full h-full object-contain">
+        </div>
+
+        <!-- Video Footer Controls -->
+        <div class="p-4 bg-slate-900/90 border-t border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div class="flex items-center space-x-2 text-slate-300">
+            <i class="fa-solid fa-circle-info text-cyan-400"></i>
+            <span>Nhận diện 17 khớp xương YOLOv8-Pose &amp; phân tích động học (θ, v<sub>norm</sub>, a<sub>peak</sub>) trên 100% góc nhìn camera.</span>
+          </div>
+          <div class="flex items-center space-x-2">
+            <button onclick="triggerDemoFall()" class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 active:scale-95 text-white font-semibold transition shadow-lg shadow-rose-600/30 flex items-center space-x-1.5">
+              <i class="fa-solid fa-bolt"></i>
+              <span>MÔ PHỎNG TÉ NGÃ (DEMO)</span>
+            </button>
+            <button onclick="dismissEmergency()" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-semibold transition flex items-center space-x-1.5">
+              <i class="fa-solid fa-check"></i>
+              <span>TÔI ỔN (HỦY)</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Feature Explanation Cards for Client -->
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div class="p-4 rounded-xl bg-slate-900/60 border border-slate-800/80">
+          <div class="w-8 h-8 rounded-lg bg-indigo-500/10 text-indigo-400 flex items-center justify-center mb-2.5">
+            <i class="fa-solid fa-eye"></i>
+          </div>
+          <h3 class="text-sm font-bold text-white mb-1">Không Vùng Chết (Omnipresent)</h3>
+          <p class="text-xs text-slate-400 leading-relaxed">Bất kỳ vị trí nào camera dọi tới đều được phân tích động học để phát hiện té ngã tức thì.</p>
+        </div>
+
+        <div class="p-4 rounded-xl bg-slate-900/60 border border-slate-800/80">
+          <div class="w-8 h-8 rounded-lg bg-emerald-500/10 text-emerald-400 flex items-center justify-center mb-2.5">
+            <i class="fa-solid fa-heart-pulse"></i>
+          </div>
+          <h3 class="text-sm font-bold text-white mb-1">Giám Sát Mọi Vị Trí</h3>
+          <p class="text-xs text-slate-400 leading-relaxed">Tracking 100% không gian camera: phát hiện tức thì cú ngã đập sàn hoặc gục bất tỉnh tại bất kỳ vị trí nào.</p>
+        </div>
+
+        <div class="p-4 rounded-xl bg-slate-900/60 border border-slate-800/80">
+          <div class="w-8 h-8 rounded-lg bg-amber-500/10 text-amber-400 flex items-center justify-center mb-2.5">
+            <i class="fa-solid fa-shield-halved"></i>
+          </div>
+          <h3 class="text-sm font-bold text-white mb-1">Bảo Mật Riêng Tư 100%</h3>
+          <p class="text-xs text-slate-400 leading-relaxed">Xử lý cục bộ trên Orange Pi 5 Plus, không gửi video thô lên Cloud, hỗ trợ Radar phòng tắm.</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right Column: Live Telemetry, 2D Floor Plan & Event Logs (4 cols) -->
+    <div class="lg:col-span-4 space-y-5">
+      
+      <!-- Current State Monitor Card -->
+      <div id="state-card" class="p-5 rounded-2xl bg-slate-900 border border-slate-800 shadow-xl transition-all duration-300">
+        <div class="flex items-center justify-between mb-4">
+          <span class="text-xs uppercase font-bold text-slate-400 tracking-wider">Trạng Thái Hiện Tại</span>
+          <span id="state-badge" class="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+            BÌNH THƯỜNG
+          </span>
+        </div>
+
+        <div class="space-y-3 tabular-nums">
+          <div class="flex justify-between items-center text-xs pb-2 border-b border-slate-800">
+            <span class="text-slate-400">Góc nghiêng cột sống (&theta;):</span>
+            <span id="metric-spine" class="font-mono font-bold text-white">88.5° (Đứng thẳng)</span>
+          </div>
+          <div class="flex justify-between items-center text-xs pb-2 border-b border-slate-800">
+            <span class="text-slate-400">Vận tốc rơi (v<sub>norm</sub>):</span>
+            <span id="metric-vnorm" class="font-mono font-bold text-cyan-300">0.05 /s</span>
+          </div>
+          <div class="flex justify-between items-center text-xs pb-2 border-b border-slate-800">
+            <span class="text-slate-400">Gia tốc va chạm (a<sub>peak</sub>):</span>
+            <span id="metric-accel" class="font-mono font-bold text-rose-400">1.02 g</span>
+          </div>
+          <div class="flex justify-between items-center text-xs pb-2 border-b border-slate-800">
+            <span class="text-slate-400">Độ giật va đập (Jerk):</span>
+            <span id="metric-jerk" class="font-mono font-bold text-amber-300">2.4 g/s</span>
+          </div>
+          <div class="flex justify-between items-center text-xs">
+            <span class="text-slate-400">Phạm vi giám sát:</span>
+            <span id="metric-zone" class="font-mono font-bold text-emerald-400">Toàn Cảnh Camera (100%)</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 2D Floor Plan Widget -->
+      <div class="p-5 rounded-2xl bg-slate-900 border border-slate-800 shadow-xl">
+        <div class="flex items-center justify-between mb-3">
+          <span class="text-xs uppercase font-bold text-slate-400 tracking-wider">Sơ Đồ Mặt Bằng Nhà (Floor Plan)</span>
+          <span class="text-[10px] text-slate-400">Tầng 1</span>
+        </div>
+        
+        <div class="relative w-full h-44 bg-slate-950 border border-slate-800 rounded-xl overflow-hidden p-2 grid grid-cols-3 grid-rows-2 gap-1.5 text-[11px] font-medium text-slate-400">
+          <!-- Room 1: Bếp -->
+          <div class="border border-slate-800 rounded-lg p-2 flex flex-col justify-between bg-slate-900/30">
+            <span>Bếp & Bàn Ăn</span>
+            <i class="fa-solid fa-utensils text-slate-600 self-end"></i>
+          </div>
+
+          <!-- Room 2: Phòng Khách (Active Camera) -->
+          <div id="floor-livingroom" class="col-span-2 border border-indigo-500/40 rounded-lg p-2 flex flex-col justify-between bg-indigo-950/20 transition-all duration-300">
+            <div class="flex items-center justify-between">
+              <span class="text-indigo-300 font-bold">Phòng Khách (Toàn Cảnh Camera)</span>
+              <span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
+            </div>
+            <div class="flex items-center justify-between text-[10px] text-slate-400">
+              <span>Cam 01 (Active)</span>
+              <i class="fa-solid fa-video text-indigo-400"></i>
+            </div>
+          </div>
+
+          <!-- Room 3: Phòng Ngủ -->
+          <div class="border border-slate-800 rounded-lg p-2 flex flex-col justify-between bg-slate-900/30">
+            <span>Phòng Ngủ 1</span>
+            <i class="fa-solid fa-bed text-slate-600 self-end"></i>
+          </div>
+
+          <!-- Room 4: Hành Lang -->
+          <div class="border border-slate-800 rounded-lg p-2 flex flex-col justify-between bg-slate-900/30">
+            <span>Hành Lang</span>
+            <i class="fa-solid fa-shoe-prints text-slate-600 self-end"></i>
+          </div>
+
+          <!-- Room 5: Nhà Tắm (Radar) -->
+          <div class="border border-slate-800 rounded-lg p-2 flex flex-col justify-between bg-slate-900/30">
+            <div class="flex items-center justify-between">
+              <span>Toilet / Tắm</span>
+              <span class="text-[9px] px-1 rounded bg-slate-800 text-slate-400">Radar</span>
+            </div>
+            <i class="fa-solid fa-shower text-slate-600 self-end"></i>
+          </div>
+        </div>
+      </div>
+
+      <!-- Live Emergency Event Stream -->
+      <div class="p-5 rounded-2xl bg-slate-900 border border-slate-800 shadow-xl flex flex-col">
+        <div class="flex items-center justify-between mb-3">
+          <span class="text-xs uppercase font-bold text-slate-400 tracking-wider">Nhật Ký Sự Kiện Real-time</span>
+          <span class="text-[10px] text-emerald-400 flex items-center space-x-1">
+            <i class="fa-solid fa-satellite-dish"></i>
+            <span>MQTT Live</span>
+          </span>
+        </div>
+        <div id="event-log" class="space-y-2 h-44 overflow-y-auto text-xs font-mono pr-1">
+          <div class="p-2 rounded bg-slate-800/40 border border-slate-700/40 text-slate-300">
+            <span class="text-indigo-400">[12:00:01]</span> HESTA Edge AI Engine khởi động. NPU INT8 sẵn sàng.
+          </div>
+          <div class="p-2 rounded bg-slate-800/40 border border-slate-700/40 text-slate-300">
+            <span class="text-indigo-400">[12:00:02]</span> Chế độ giám sát: Toàn cảnh 100% tầm nhìn camera (Omnipresent Tracking).
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </main>
+
+  <!-- CRITICAL SOS FULL-SCREEN POPUP MODAL -->
+  <div id="sos-modal" class="fixed inset-0 z-50 bg-black/90 backdrop-blur-md hidden items-center justify-center p-4">
+    <div class="w-full max-w-lg rounded-3xl bg-slate-900 border-2 border-red-500 shadow-2xl p-6 alert-glow text-center space-y-5">
+      <div class="w-20 h-20 rounded-full bg-red-600/20 border-2 border-red-500 text-red-500 flex items-center justify-center mx-auto text-3xl animate-bounce">
+        <i class="fa-solid fa-triangle-exclamation"></i>
+      </div>
+
+      <div>
+        <h2 class="text-2xl font-black text-white tracking-wide uppercase">CẢNH BÁO TÉ NGÃ KHẨN CẤP!</h2>
+        <p class="text-sm text-slate-300 mt-1">Phát hiện cú va chạm mạnh tại: <strong class="text-white">Toàn Cảnh Camera Quan Sát</strong></p>
+      </div>
+
+      <!-- Countdown Progress -->
+      <div class="space-y-2">
+        <div class="flex items-center justify-between text-xs font-semibold">
+          <span class="text-slate-400">Thời gian ân hạn hủy báo động:</span>
+          <span id="countdown-text" class="text-red-400 font-mono text-base font-bold">30 GIÂY</span>
+        </div>
+        <div class="w-full h-3 bg-slate-800 rounded-full overflow-hidden p-0.5">
+          <div id="countdown-bar" class="h-full bg-gradient-to-r from-red-600 to-amber-500 rounded-full transition-all duration-1000 w-full"></div>
+        </div>
+      </div>
+
+      <!-- Action Buttons -->
+      <div class="space-y-2.5 pt-2">
+        <button onclick="dismissEmergency()" class="w-full py-4 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-base transition shadow-lg shadow-emerald-600/30 flex items-center justify-center space-x-2">
+          <i class="fa-solid fa-check-circle text-xl"></i>
+          <span>TÔI ỔN - HỦY BÁO ĐỘNG (BẤM TẠI ĐÂY)</span>
+        </button>
+        <button onclick="acknowledgeEmergency()" class="w-full py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs border border-slate-700 transition">
+          <i class="fa-solid fa-user-nurse mr-1.5 text-indigo-400"></i>
+          <span>NGƯỜI THÂN ĐANG ĐẾN KIỂM TRA TẠI CHỖ</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Audio Context Synthesizer for Siren Sound -->
+  <script>
+    // Web Audio Siren Generator
+    let audioCtx = null;
+    let sirenOsc = null;
+    let sirenGain = null;
+    let sirenInterval = null;
+
+    function startSirenSound() {
+      try {
+        if (!audioCtx) {
+          audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        }
+        if (audioCtx.state === 'suspended') {
+          audioCtx.resume();
+        }
+        if (sirenOsc) return;
+
+        sirenOsc = audioCtx.createOscillator();
+        sirenGain = audioCtx.createGain();
+        sirenOsc.type = 'sawtooth';
+        sirenGain.gain.setValueAtTime(0.3, audioCtx.currentTime);
+
+        sirenOsc.connect(sirenGain);
+        sirenGain.connect(audioCtx.destination);
+        sirenOsc.start();
+
+        let high = false;
+        sirenInterval = setInterval(() => {
+          if (!sirenOsc) return;
+          const targetFreq = high ? 750 : 1200;
+          sirenOsc.frequency.exponentialRampToValueAtTime(targetFreq, audioCtx.currentTime + 0.35);
+          high = !high;
+        }, 400);
+      } catch (e) {
+        console.warn("Audio Context error:", e);
+      }
+    }
+
+    function stopSirenSound() {
+      if (sirenInterval) {
+        clearInterval(sirenInterval);
+        sirenInterval = null;
+      }
+      if (sirenOsc) {
+        try {
+          sirenOsc.stop();
+          sirenOsc.disconnect();
+        } catch(e) {}
+        sirenOsc = null;
+      }
+    }
+
+    // Live Clock
+    setInterval(() => {
+      const now = new Date();
+      document.getElementById('clock').textContent = now.toTimeString().split(' ')[0];
+    }, 1000);
+
+    // Polling State & Telemetry from Server
+    let currentCountdown = 30;
+    let countdownTimer = null;
+    let isSosActive = false;
+
+    async function pollStatus() {
+      try {
+        const res = await fetch('/api/status');
+        const data = await res.json();
+
+        // Update metrics
+        document.getElementById('fps-counter').textContent = `${data.fps.toFixed(1)} FPS`;
+        document.getElementById('metric-spine').textContent = `${data.metrics.spine_angle.toFixed(1)}° (${data.metrics.spine_angle > 65 ? 'Đứng thẳng' : data.metrics.spine_angle > 35 ? 'Ngồi/Nghiêng' : 'Nằm ngang'})`;
+        document.getElementById('metric-vnorm').textContent = `${data.metrics.v_norm.toFixed(2)} /s`;
+        document.getElementById('metric-accel').textContent = `${data.metrics.accel_g.toFixed(2)} g`;
+        document.getElementById('metric-jerk').textContent = `${data.metrics.jerk_g_per_sec.toFixed(1)} g/s`;
+        document.getElementById('metric-zone').textContent = data.safe_zone || data.zone || 'Toàn Cảnh Camera (100%)';
+        document.getElementById('zone-text').textContent = 'Phạm vi: Toàn Cảnh Camera (100%)';
+
+        // State Badge Mapping for 4 Main Postures (Đứng / Ngồi / Nằm / Té)
+        const stateBadge = document.getElementById('state-badge');
+        if (data.state === 'STANDING') {
+          stateBadge.textContent = "ĐANG ĐỨNG (STANDING)";
+          stateBadge.className = "px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30";
+        } else if (data.state === 'SITTING') {
+          stateBadge.textContent = "ĐANG NGỒI (SITTING)";
+          stateBadge.className = "px-2.5 py-1 rounded-full text-xs font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30";
+        } else if (data.state === 'CONTROLLED_REST' || data.state === 'LYING') {
+          stateBadge.textContent = "ĐANG NẰM (LYING DOWN)";
+          stateBadge.className = "px-2.5 py-1 rounded-full text-xs font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30";
+        } else if (data.state === 'CONFIRMED_FALL') {
+          stateBadge.textContent = "BỊ TÉ NGÃ KHẨN CẤP (FALLEN)!";
+          stateBadge.className = "px-2.5 py-1 rounded-full text-xs font-bold bg-red-600 text-white animate-pulse border border-red-400";
+        } else if (data.state === 'IMPACT' || data.state === 'UNRESPONSIVE') {
+          stateBadge.textContent = "CẢNH BÁO VA ĐẬP / BẤT TỈNH";
+          stateBadge.className = "px-2.5 py-1 rounded-full text-xs font-bold bg-orange-500/20 text-orange-300 border border-orange-500/40";
+        } else {
+          stateBadge.textContent = data.state;
+          stateBadge.className = "px-2.5 py-1 rounded-full text-xs font-bold bg-slate-700 text-slate-300 border border-slate-600";
+        }
+        
+        if (data.alert || data.state === 'CONFIRMED_FALL' || data.state === 'IMPACT') {
+          showSosModal();
+        }
+
+        if (data.new_log) {
+          appendLog(data.new_log);
+        }
+      } catch (err) {
+        // Server polling silent catch
+      }
+    }
+
+    function appendLog(msg) {
+      const logBox = document.getElementById('event-log');
+      const timeStr = new Date().toTimeString().split(' ')[0];
+      const div = document.createElement('div');
+      div.className = "p-2 rounded bg-slate-800/60 border border-slate-700/60 text-slate-200 animate-fadeIn";
+      div.innerHTML = `<span class="text-indigo-400">[${timeStr}]</span> ${msg}`;
+      logBox.insertBefore(div, logBox.firstChild);
+    }
+
+    function showSosModal() {
+      if (isSosActive) return;
+      isSosActive = true;
+      document.getElementById('sos-modal').classList.remove('hidden');
+      document.getElementById('sos-modal').classList.add('flex');
+      document.getElementById('floor-livingroom').classList.add('bg-red-950/80', 'border-red-500', 'alert-glow');
+
+      startSirenSound();
+      currentCountdown = 30;
+
+      if (countdownTimer) clearInterval(countdownTimer);
+      countdownTimer = setInterval(() => {
+        currentCountdown--;
+        document.getElementById('countdown-text').textContent = `${currentCountdown} GIÂY`;
+        document.getElementById('countdown-bar').style.width = `${(currentCountdown / 30) * 100}%`;
+        
+        if (currentCountdown <= 0) {
+          clearInterval(countdownTimer);
+          appendLog("<strong class='text-red-400'>[SOS ESCALATION]</strong> Hết thời gian đếm ngược. Đã kích hoạt còi hú 95dB toàn nhà và gửi SMS cứu hộ!");
+        }
+      }, 1000);
+    }
+
+    async function dismissEmergency() {
+      stopSirenSound();
+      if (countdownTimer) clearInterval(countdownTimer);
+      isSosActive = false;
+      document.getElementById('sos-modal').classList.add('hidden');
+      document.getElementById('sos-modal').classList.remove('flex');
+      document.getElementById('floor-livingroom').classList.remove('bg-red-950/80', 'border-red-500', 'alert-glow');
+      
+      appendLog("<strong class='text-emerald-400'>[AN TOÀN]</strong> Người dùng bấm 'TÔI ỔN' - Đã hủy báo động té ngã.");
+      await fetch('/api/dismiss', { method: 'POST' });
+    }
+
+    async function acknowledgeEmergency() {
+      stopSirenSound();
+      appendLog("<strong class='text-amber-400'>[CHỜ KIỂM TRA]</strong> Người thân xác nhận đang trực tiếp kiểm tra tại phòng khách.");
+    }
+
+    async function triggerDemoFall() {
+      appendLog("<strong class='text-rose-400'>[DEMO TRIGGER]</strong> Kích hoạt cú ngã mô phỏng 1-chạm để trình diễn cho khách hàng!");
+      await fetch('/api/trigger_demo_fall', { method: 'POST' });
+      showSosModal();
+    }
+
+    async function onSelectVideoSource(videoId) {
+      const selectElem = document.getElementById('video-source-select');
+      const selectedOption = selectElem.options[selectElem.selectedIndex]?.text || videoId;
+      appendLog(`<strong>[CHUYỂN NGUỒN]</strong> Đang nạp video: <span class="text-cyan-300 font-mono">${selectedOption}</span>...`);
+      try {
+        const res = await fetch('/api/video/select', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ video_id: videoId })
+        });
+        const data = await res.json();
+        if (data.success) {
+          appendLog(`<strong class="text-emerald-400">[THÀNH CÔNG]</strong> AI đang phân tích dữ liệu từ: <strong>${data.name}</strong>`);
+          const img = document.getElementById('video-feed');
+          if (img) {
+            img.src = '/video_feed?t=' + Date.now();
+          }
+        } else {
+          appendLog(`<strong class="text-rose-400">[LỖI]</strong> ${data.error || 'Không thể chuyển đổi nguồn'}`);
+        }
+      } catch (err) {
+        appendLog(`<strong class="text-rose-400">[LỖI MẠNG]</strong> ${err.message}`);
+      }
+    }
+
+    // Auto-sync active video selection on page load
+    async function initVideoSelector() {
+      try {
+        const res = await fetch('/api/video/list');
+        const data = await res.json();
+        if (data.success && data.active_id) {
+          const selectElem = document.getElementById('video-source-select');
+          if (selectElem) {
+            selectElem.value = data.active_id;
+          }
+        }
+      } catch (e) {}
+    }
+    initVideoSelector();
+
+    // Start polling every 300ms
+    setInterval(pollStatus, 300);
+  </script>
+</body>
+</html>

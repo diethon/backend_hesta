@@ -1,0 +1,20 @@
+# /etc/systemd/system/realsense-watchdog.service on the Orange Pi.
+# Re-enumerates the USB hub when the RealSense D455 drops off USB (error -71), see realsense-watchdog.sh.
+# Install:
+#   sudo install -m 755 realsense-watchdog.sh /usr/local/bin/realsense-watchdog.sh
+#   sudo cp realsense-watchdog.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now realsense-watchdog
+# Logs: journalctl -u realsense-watchdog -f
+[Unit]
+Description=HESTA RealSense USB watchdog (re-enumerate hub when the camera drops off)
+After=systemd-udevd.service
+
+[Service]
+Type=simple
+User=root
+ExecStart=/usr/local/bin/realsense-watchdog.sh
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

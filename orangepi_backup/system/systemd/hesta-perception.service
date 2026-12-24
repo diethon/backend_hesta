@@ -1,0 +1,21 @@
+# /etc/systemd/system/hesta-perception.service on the Orange Pi.
+# Perception API (FastAPI) on 127.0.0.1:8000. The app reaches it through the reverse tunnel below + nginx on the VPS,
+# or in development through `ssh -L 8000:127.0.0.1:8000` + `adb reverse`.
+# Camera processes started by the API draw OpenCV windows like on Windows; Xvfb gives them a virtual screen.
+[Unit]
+Description=HESTA perception service (camera AI API, 127.0.0.1:8000)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=lamatrw
+SupplementaryGroups=video plugdev
+WorkingDirectory=/home/lamatrw/smarthome-perception-service
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/xvfb-run -a -s "-screen 0 1920x1080x24" /home/lamatrw/smarthome-perception-service/.venv/bin/uvicorn app.api:app --host 127.0.0.1 --port 8000
+Restart=always
+RestartSec=5
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target

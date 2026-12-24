@@ -1,0 +1,14 @@
+[Unit]
+Description=HESTA voice-service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=lamatrw
+WorkingDirectory=/home/lamatrw/backend_hesta/voice-service
+ExecStart=/home/lamatrw/backend_hesta/voice-service/venv/bin/uvicorn server:app --host 0.0.0.0 --port 8001
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

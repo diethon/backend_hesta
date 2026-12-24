@@ -1,0 +1,13 @@
+[Unit]
+Description=HESTA voice reverse tunnel (Pi:8001 -> VPS 127.0.0.1:18001)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=lamatrw
+ExecStart=/usr/bin/ssh -N -i /home/lamatrw/.ssh/hesta_tunnel -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -R 127.0.0.1:18001:127.0.0.1:8001 pitunnel@hesta.homes
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,12 @@
+[Unit]
+Description=Auto-connect Bluetooth speaker X1 and set PulseAudio default sink
+After=pulseaudio.service sound.target
+
+[Service]
+TimeoutStopSec=3
+ExecStart=%h/.local/bin/bt-speaker-autoconnect.sh
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target
