@@ -67,6 +67,7 @@ public final class EndpointPolicyRegistry {
         METHOD_POLICIES.put("EnergyController.evaluateDemandResponse", AccessPolicyType.HOME_OWNER);
         METHOD_POLICIES.put("HomeController.updateMemberRole", AccessPolicyType.HOME_OWNER);
         METHOD_POLICIES.put("HomeController.removeMember", AccessPolicyType.HOME_OWNER);
+        METHOD_POLICIES.put("HomeController.leaveHome", AccessPolicyType.HOME_OWNER);
         METHOD_POLICIES.put("RoomController.createRoom", AccessPolicyType.HOME_OWNER);
         METHOD_POLICIES.put("RoomController.updateRoom", AccessPolicyType.HOME_OWNER);
         METHOD_POLICIES.put("RoomController.deleteRoom", AccessPolicyType.HOME_OWNER);
