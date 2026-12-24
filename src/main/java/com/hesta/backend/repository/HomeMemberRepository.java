@@ -25,6 +25,9 @@ public interface HomeMemberRepository extends JpaRepository<HomeMember, UUID> {
     @Query("SELECT hm FROM HomeMember hm WHERE hm.home.id = :homeId AND hm.user.id = :userId")
     Optional<HomeMember> findByHomeIdAndUserIdForUpdate(@Param("homeId") UUID homeId, @Param("userId") UUID userId);
 
+    List<HomeMember> findByHomeIdAndRoleAndStatusOrderByJoinedAtAsc(
+            UUID homeId, com.hesta.backend.enums.HomeRole role, com.hesta.backend.enums.MemberStatus status);
+
     boolean existsByHomeIdAndUserId(UUID homeId, UUID userId);
     boolean existsByHomeIdAndUserIdAndRole(UUID homeId, UUID userId, com.hesta.backend.enums.HomeRole role);
 

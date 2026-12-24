@@ -18,6 +18,8 @@ public interface HomeService {
     List<HomeSummaryResponse> getUserHomes(UUID userId);
     void updateMemberRole(UUID ownerId, UUID homeId, UUID memberId, HomeRole newRole);
     void removeMember(UUID ownerId, UUID homeId, UUID memberId);
+    /** An owner leaves the home on their own; the home must keep at least one other active owner. */
+    void leaveHome(UUID ownerId, UUID homeId);
     Map<String, Object> createHome(UUID userId, String homeName);
     Map<String, Object> updateHome(UUID userId, UUID homeId, String newName);
 }

@@ -346,6 +346,19 @@ public class HomeController {
 
 
 
+    @DeleteMapping("/{homeId}/members/me")
+    public ResponseEntity<ApiResponse<Void>> leaveHome(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @PathVariable UUID homeId) {
+
+        homeService.leaveHome(userDetails.getId(), homeId);
+
+        return ResponseEntity.ok(ApiResponse.<Void>builder()
+                .code(1000)
+                .message("Rời khỏi nhà thành công")
+                .build());
+    }
+
     @DeleteMapping("/{homeId}/members/{memberId}")
 
     public ResponseEntity<ApiResponse<Void>> removeMember(
