@@ -459,7 +459,7 @@ public class MqttDiagnosticsServiceImpl implements MqttDiagnosticsService {
      * PHO-038: Dead Man's Snitch Node Heartbeat Monitor
      * Quét định kỳ mỗi 30s. Nếu node quá 60s không nhận được bất kỳ bản tin nào -> Chuyển trạng thái sang OFFLINE.
      */
-    @org.springframework.scheduling.annotation.Scheduled(fixedRate = 30000)
+    @org.springframework.scheduling.annotation.Scheduled(fixedRateString = "${hesta.diagnostics.heartbeat-check-interval-ms:30000}")
     public void evaluateDeadMansSnitch() {
         OffsetDateTime now = OffsetDateTime.now();
         List<EdgeNode> allNodes = edgeNodeRepository.findAll();

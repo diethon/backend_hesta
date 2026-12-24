@@ -660,14 +660,44 @@ public class HomeServiceImpl implements HomeService {
             throw new AppException(ErrorCode.CANNOT_REMOVE_OWNER);
         }
 
-        memberRoomAccessRepository.deleteByMemberId(target.getId());
-        memberDeviceAccessRepository.deleteByMemberId(target.getId());
+        deleteMembership(target, homeId, memberId);
+    }
+
+    @Override
+    @Transactional
+    public void leaveHome(UUID ownerId, UUID homeId) {
+        // Lock the home so two owners leaving at the same time cannot leave it without an owner.
+        Home home = homeRepository.findByIdForUpdate(homeId)
+                .orElseThrow(() -> new AppException(ErrorCode.HOME_NOT_FOUND));
+
+        HomeMember owner = homeMemberRepository.findByHomeIdAndUserId(homeId, ownerId)
+                .filter(m -> m.getRole() == HomeRole.OWNER && m.getStatus() == MemberStatus.ACTIVE)
+                .orElseThrow(() -> new AppException(ErrorCode.UNAUTHORIZED));
+
+        User remainingOwner = homeMemberRepository
+                .findByHomeIdAndRoleAndStatusOrderByJoinedAtAsc(homeId, HomeRole.OWNER, MemberStatus.ACTIVE).stream()
+                .map(HomeMember::getUser)
+                .filter(user -> !ownerId.equals(user.getId()))
+                .findFirst()
+                .orElseThrow(() -> new AppException(ErrorCode.LAST_OWNER_REQUIRED));
+
+        // Guardian alerts and physical-switch events are attributed to home.createdBy, so it must stay a current owner.
+        if (home.getCreatedBy() != null && ownerId.equals(home.getCreatedBy().getId())) {
+            home.setCreatedBy(remainingOwner);
+        }
+
+        deleteMembership(owner, homeId, ownerId);
+    }
+
+    private void deleteMembership(HomeMember member, UUID homeId, UUID userId) {
+        memberRoomAccessRepository.deleteByMemberId(member.getId());
+        memberDeviceAccessRepository.deleteByMemberId(member.getId());
         memberRoomAccessRepository.flush();
         memberDeviceAccessRepository.flush();
-        homeMemberRepository.delete(target);
-        evictUserHomesCache(memberId);
+        homeMemberRepository.delete(member);
+        evictUserHomesCache(userId);
         if (applicationEventPublisher != null) {
-            applicationEventPublisher.publishEvent(new MemberAccessChangedEvent(homeId, memberId));
+            applicationEventPublisher.publishEvent(new MemberAccessChangedEvent(homeId, userId));
         }
     }
 

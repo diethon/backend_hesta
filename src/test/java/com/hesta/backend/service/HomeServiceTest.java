@@ -2,6 +2,7 @@ package com.hesta.backend.service;
 
 import com.hesta.backend.entity.Home;
 import com.hesta.backend.entity.HomeMember;
+import com.hesta.backend.entity.User;
 import com.hesta.backend.dto.response.HomeSummaryResponse;
 import com.hesta.backend.enums.HomeRole;
 import com.hesta.backend.enums.MemberStatus;
@@ -207,6 +208,72 @@ class HomeServiceTest {
         homeService.removeMember(userId, homeId, targetMemberId);
 
         verify(homeMemberRepository).delete(targetMember);
+    }
+
+    private HomeMember activeMember(UUID id, HomeRole role) {
+        return HomeMember.builder().id(UUID.randomUUID()).home(home)
+                .user(User.builder().id(id).build())
+                .role(role).status(MemberStatus.ACTIVE).build();
+    }
+
+    @Test
+    void leaveHome_RemovesOwnerAndHandsOverCreator_WhenAnotherOwnerRemains() {
+        HomeMember caller = activeMember(userId, HomeRole.OWNER);
+        HomeMember otherOwner = activeMember(UUID.randomUUID(), HomeRole.OWNER);
+        home.setCreatedBy(caller.getUser());
+        when(homeRepository.findByIdForUpdate(homeId)).thenReturn(Optional.of(home));
+        when(homeMemberRepository.findByHomeIdAndUserId(homeId, userId)).thenReturn(Optional.of(caller));
+        when(homeMemberRepository.findByHomeIdAndRoleAndStatusOrderByJoinedAtAsc(homeId, HomeRole.OWNER, MemberStatus.ACTIVE))
+                .thenReturn(List.of(caller, otherOwner));
+
+        homeService.leaveHome(userId, homeId);
+
+        assertThat(home.getCreatedBy()).isSameAs(otherOwner.getUser());
+        verify(homeMemberRepository).delete(caller);
+    }
+
+    @Test
+    void leaveHome_KeepsCreator_WhenCallerDidNotCreateHome() {
+        HomeMember caller = activeMember(userId, HomeRole.OWNER);
+        HomeMember creator = activeMember(UUID.randomUUID(), HomeRole.OWNER);
+        home.setCreatedBy(creator.getUser());
+        when(homeRepository.findByIdForUpdate(homeId)).thenReturn(Optional.of(home));
+        when(homeMemberRepository.findByHomeIdAndUserId(homeId, userId)).thenReturn(Optional.of(caller));
+        when(homeMemberRepository.findByHomeIdAndRoleAndStatusOrderByJoinedAtAsc(homeId, HomeRole.OWNER, MemberStatus.ACTIVE))
+                .thenReturn(List.of(creator, caller));
+
+        homeService.leaveHome(userId, homeId);
+
+        assertThat(home.getCreatedBy()).isSameAs(creator.getUser());
+        verify(homeMemberRepository).delete(caller);
+    }
+
+    @Test
+    void leaveHome_ThrowsLastOwnerRequired_WhenCallerIsOnlyOwner() {
+        HomeMember caller = activeMember(userId, HomeRole.OWNER);
+        when(homeRepository.findByIdForUpdate(homeId)).thenReturn(Optional.of(home));
+        when(homeMemberRepository.findByHomeIdAndUserId(homeId, userId)).thenReturn(Optional.of(caller));
+        when(homeMemberRepository.findByHomeIdAndRoleAndStatusOrderByJoinedAtAsc(homeId, HomeRole.OWNER, MemberStatus.ACTIVE))
+                .thenReturn(List.of(caller));
+
+        assertThatThrownBy(() -> homeService.leaveHome(userId, homeId))
+                .isInstanceOf(AppException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.LAST_OWNER_REQUIRED);
+
+        verify(homeMemberRepository, never()).delete(any());
+    }
+
+    @Test
+    void leaveHome_ThrowsUnauthorized_WhenCallerIsNotOwner() {
+        when(homeRepository.findByIdForUpdate(homeId)).thenReturn(Optional.of(home));
+        when(homeMemberRepository.findByHomeIdAndUserId(homeId, userId))
+                .thenReturn(Optional.of(activeMember(userId, HomeRole.MEMBER)));
+
+        assertThatThrownBy(() -> homeService.leaveHome(userId, homeId))
+                .isInstanceOf(AppException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.UNAUTHORIZED);
+
+        verify(homeMemberRepository, never()).delete(any());
     }
 
     @Test
